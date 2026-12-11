@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" role="img" aria-label="patty pay mascot: a paper bag in sunglasses holding a patty">
+  <g stroke="#231A14" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M38 120c-18 6-24 30-14 44" fill="none"/>
+    <path d="M152 112c16-6 22-24 18-40" fill="none"/>
+    <path d="M52 62 L58 30 L70 46 L82 26 L94 44 L106 24 L118 44 L130 26 L140 46 L148 30 L150 62 Z" fill="#B98955"/>
+    <path d="M50 62 H150 L162 222 H40 Z" fill="#C99A63"/>
+    <rect x="62" y="98" width="34" height="18" rx="5" fill="#231A14"/>
+    <rect x="106" y="98" width="34" height="18" rx="5" fill="#231A14"/>
+    <path d="M96 104 H106" />
+    <path d="M58 98 H144" />
+    <path d="M78 136 Q101 162 124 136 Z" fill="#231A14"/>
+    <circle cx="101" cy="190" r="16" fill="none"/>
+    <path d="M101 180 V200 M91 190 H111"/>
+    <rect x="150" y="44" width="38" height="36" rx="7" fill="#FFD27A"/>
+  </g>
+  <path d="M158 58c3-2 7-2 9 0M168 68c3-2 7-2 9 0" fill="none" stroke="#E9A64E" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Free Patty</title>
+  <meta name="description" content="A stranger paid for your patty. Claim one at the booth.">
+  <meta name="theme-color" content="#F4A62A">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="amber">
+  <main class="wrap page">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay</a>
+      <span class="live off" data-live>live</span>
+    </header>
+
+    <div class="split" id="choose">
+      <section class="stack col-main">
+        <h1>pov: a stranger just paid for your patty.</h1>
+        <p><b data-bind="available">0</b> waiting. tap below, then show your screen at the counter.</p>
+        <button class="btn ink big" id="claim" type="button">get my free patty</button>
+
+        <div id="empty" class="card hidden">
+          <h2>every patty's been claimed for now.</h2>
+          <p>strangers keep gifting all day. this page checks again by itself, so keep it open. you can also ask at the counter.</p>
+        </div>
+        <div id="closed" class="card hidden">
+          <h2>the booth is closed right now.</h2>
+          <p>come back when it opens.</p>
+        </div>
+      </section>
+      <aside class="stack col-side">
+        <img class="mascot-hero" src="/img/mascot.svg" alt="">
+        <p class="small">no catch. no questions.<br>just good vibes and pastry.</p>
+      </aside>
+    </div>
+
+    <section class="stack voucher hidden narrow-col" id="voucher">
+      <span class="tag" id="vStatus">ready</span>
+      <h2 id="vTitle">show this to the cashier.</h2>
+      <div class="card"><p class="small muted">your code</p><p class="code" id="vCode">----</p></div>
+      <div class="row between card flat">
+        <div><p class="small muted">good for</p><p class="clock" id="vLeft">--:--</p></div>
+        <div><p class="small muted">time now</p><p class="clock" id="vClock">--:--:--</p></div>
+      </div>
+      <button class="link" id="vCancel" type="button">i don't need it anymore</button>
+      <button class="btn hidden" id="vDone" type="button">done</button>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/free.js"></script>
+</body>
+</html>

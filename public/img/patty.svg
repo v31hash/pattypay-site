@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="patty pay logo">
+  <rect x="9" y="9" width="50" height="50" rx="10" fill="#231A14"/>
+  <rect x="4" y="4" width="50" height="50" rx="10" fill="#FFD27A" stroke="#231A14" stroke-width="4"/>
+  <path d="M15 19c4-3 9-3 12 0M30 30c4-3 9-3 12 0M14 40c4-3 9-3 12 0" fill="none" stroke="#E9A64E" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,54 @@
+# MOVE THIS FILE to .github/workflows/deploy.yml in the repo (create the folders).
+# It was saved here because that folder could not be written remotely.
+#
+# Uploads the app to cPanel over FTPS on every push to main, then tells
+# cPanel's Node.js runner (Passenger) to restart.
+#
+# Add these in GitHub: Settings -> Secrets and variables -> Actions
+#   FTP_SERVER      ftp.yourdomain.com (or the server hostname)
+#   FTP_USERNAME    an FTP account limited to the app folder is best
+#   FTP_PASSWORD
+#   FTP_SERVER_DIR  the app folder seen from that FTP account, ending in /
+#                   e.g. /pattypay/  (NOT public_html)
+#
+# What FTP can't do: install packages. When package.json changes, open
+# cPanel -> Setup Node.js App -> your app -> "Run NPM Install".
+name: Deploy to cPanel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mark a restart
+        # Passenger restarts the app when tmp/restart.txt changes.
+        run: mkdir -p tmp && date -u +%FT%TZ > tmp/restart.txt
+
+      - name: Upload over FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          server-dir: ${{ secrets.FTP_SERVER_DIR }}
+          protocol: ftps
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            .github/**
+            test/**
+            docs/**
+            .env
+            .env.*
+            *.md

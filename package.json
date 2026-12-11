@@ -1,0 +1,22 @@
+{
+  "name": "pattypay-slim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pay-it-forward patty booth: buy a patty, gift patties to the pool, claim a free one, redeem at the register. Built for cPanel (Node.js App + MySQL).",
+  "main": "app.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node app.js",
+    "migrate": "node scripts/migrate.js",
+    "create-owner": "node scripts/create-user.js --role owner",
+    "test": "node test/smoke.js"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "helmet": "8.0.0",
+    "mysql2": "3.26.1",
+    "stripe": "17.5.0"
+  }
+}

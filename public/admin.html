@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Patty Pay Dashboard</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap admin">
+    <header class="top">
+      <a class="brand" href="/admin"><img src="/img/patty.svg" alt=""> patty pay · dashboard</a>
+      <span class="row"><span class="live off" data-live>live</span><span class="small muted" id="who"></span></span>
+    </header>
+
+    <section id="login" class="stack narrow-col hidden">
+      <h1>sign in</h1>
+      <form id="loginForm" class="card stack" autocomplete="on">
+        <div class="field"><label for="username">username</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+        <div class="field"><label for="password">password</label><input id="password" type="password" autocomplete="current-password" required></div>
+        <button class="btn ink" type="submit">sign in</button>
+      </form>
+      <p class="small muted">cashiers sign in on the <a href="/register">register</a>.</p>
+    </section>
+
+    <section id="noAccess" class="stack narrow-col hidden">
+      <h1>register only</h1>
+      <p>cashier accounts use the register screen.</p>
+      <a class="btn ink" href="/register">open the register</a>
+    </section>
+
+    <div id="dash" class="hidden">
+      <nav class="admin-tabs" role="tablist" id="tabs">
+        <button role="tab" data-tab="today" aria-selected="true">today</button>
+        <button role="tab" data-tab="orders" aria-selected="false">orders</button>
+        <button role="tab" data-tab="settings" aria-selected="false">settings</button>
+        <button role="tab" data-tab="pool" aria-selected="false">pool</button>
+        <button role="tab" data-tab="team" aria-selected="false" data-owner>team</button>
+        <button role="tab" data-tab="account" aria-selected="false">account</button>
+      </nav>
+
+      <!-- Today -->
+      <section class="stack" data-panel="today">
+        <div class="stats">
+          <div class="stat amber"><b id="tAvail">0</b><span>free patties waiting</span></div>
+          <div class="stat"><b id="tGifted">0</b><span>gifted today</span></div>
+          <div class="stat"><b id="tClaimed">0</b><span>free given today</span></div>
+          <div class="stat"><b id="tPickups">0</b><span>online pickups today</span></div>
+          <div class="stat"><b id="tRaised">$0</b><span>taken in today</span></div>
+          <div class="stat"><b id="tHeld">0</b><span>held by open free codes</span></div>
+        </div>
+        <div class="card stack" id="setupHints"></div>
+        <div class="card stack">
+          <h3>activity</h3>
+          <ul class="list small" id="activity"></ul>
+        </div>
+      </section>
+
+      <!-- Orders -->
+      <section class="stack hidden" data-panel="orders">
+        <p class="small muted">the last 50 paid or refunded orders. refunds are made in your stripe dashboard; the pool updates by itself.</p>
+        <div class="card table-wrap">
+          <table class="table">
+            <thead><tr><th>when</th><th>how</th><th>for buyer</th><th>for pool</th><th>amount</th><th>status</th><th>by</th></tr></thead>
+            <tbody id="orders"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section class="stack hidden" data-panel="settings">
+        <form id="settingsForm" class="card stack">
+          <div class="settings-grid">
+            <div class="field"><label for="sName">business name</label><input id="sName" name="businessName" maxlength="40"></div>
+            <div class="field"><label for="sPrice">patty price (dollars)</label><input id="sPrice" name="price" inputmode="decimal"></div>
+            <div class="field"><label for="sMaxSelf">most patties for yourself per online order</label><input id="sMaxSelf" name="maxSelfQty" inputmode="numeric"></div>
+            <div class="field"><label for="sMaxGift">most patties for the pool per online order</label><input id="sMaxGift" name="maxGiftQty" inputmode="numeric"></div>
+            <div class="field"><label for="sMinutes">free codes last (minutes)</label><input id="sMinutes" name="voucherMinutes" inputmode="numeric"></div>
+            <div class="field"><label for="sDaily">free patties per phone per day (0 = no limit)</label><input id="sDaily" name="perDeviceDaily" inputmode="numeric"></div>
+            <div class="field"><label for="sPickup">pickup codes last (days)</label><input id="sPickup" name="pickupDays" inputmode="numeric"></div>
+          </div>
+          <label class="switch">booth open (people can claim free patties)<input type="checkbox" id="sOpen"></label>
+          <label class="switch">online orders on<input type="checkbox" id="sOnline"></label>
+          <p class="small muted" id="payInfo"></p>
+          <button class="btn ink" type="submit">save settings</button>
+        </form>
+      </section>
+
+      <!-- Pool -->
+      <section class="stack hidden" data-panel="pool">
+        <form id="adjustForm" class="card stack">
+          <h3>correct the pool</h3>
+          <p class="small">for a miscount, or patties gifted outside the app. use a minus number to take patties out.</p>
+          <div class="field"><label for="aQty">change (patties)</label><input id="aQty" inputmode="numeric" placeholder="e.g. 2 or -1"></div>
+          <div class="field"><label for="aNote">reason</label><input id="aNote" maxlength="200" placeholder="e.g. counted 2 extra at close"></div>
+          <button class="btn ink" type="submit">apply</button>
+        </form>
+      </section>
+
+      <!-- Team (owner) -->
+      <section class="stack hidden" data-panel="team">
+        <div class="card stack">
+          <h3>accounts</h3>
+          <ul class="list" id="users"></ul>
+        </div>
+        <form id="userForm" class="card stack" autocomplete="off">
+          <h3>add an account</h3>
+          <div class="settings-grid">
+            <div class="field"><label for="uRole">role</label><select id="uRole"><option value="cashier">cashier</option><option value="admin">admin</option></select></div>
+            <div class="field"><label for="uName">name</label><input id="uName" maxlength="60"></div>
+            <div class="field"><label for="uUser">username</label><input id="uUser" maxlength="60" autocapitalize="none" spellcheck="false"></div>
+            <div class="field"><label for="uPass">password (10+ characters)</label><input id="uPass" type="text" autocomplete="new-password"></div>
+          </div>
+          <button class="btn ink" type="submit">add account</button>
+        </form>
+        <div class="card stack">
+          <h3>lost a tablet or phone?</h3>
+          <p class="small">signs every account out on every device, including you.</p>
+          <button class="btn" id="signoutAll" type="button">sign everyone out</button>
+        </div>
+      </section>
+
+      <!-- Account -->
+      <section class="stack hidden" data-panel="account">
+        <form id="pwForm" class="card stack">
+          <h3>change your password</h3>
+          <div class="field"><label for="pCur">current password</label><input id="pCur" type="password" autocomplete="current-password"></div>
+          <div class="field"><label for="pNew">new password (10+ characters)</label><input id="pNew" type="password" autocomplete="new-password"></div>
+          <button class="btn ink" type="submit">change password</button>
+        </form>
+        <div class="row"><a class="link" href="/register">open the register</a><button class="link" id="logout" type="button">sign out</button></div>
+      </section>
+    </div>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

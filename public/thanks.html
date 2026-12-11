@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Thank You</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay</a>
+    </header>
+
+    <section class="stack center" id="waiting">
+      <img class="mascot big" src="/img/mascot.svg" alt="">
+      <h1>confirming your payment…</h1>
+      <p class="muted">this takes a few seconds. keep this page open.</p>
+    </section>
+
+    <section class="stack center hidden" id="done">
+      <img class="mascot big" src="/img/mascot.svg" alt="">
+      <h1 id="doneTitle">you're a legend.</h1>
+      <p id="giftLine" class="hidden"></p>
+
+      <div class="card stack hidden" id="pickupBox">
+        <p class="small muted">your pickup code</p>
+        <p class="pickup-code" id="pickupCode">------</p>
+        <p id="pickupLine"></p>
+        <p class="small muted">show this code at the booth. screenshot it or keep this page. good until <span id="pickupUntil"></span>.</p>
+      </div>
+      <a class="btn" href="/">done</a>
+    </section>
+
+    <section class="stack center hidden" id="problem">
+      <h1>hmm.</h1>
+      <p id="problemText">we couldn't find that order.</p>
+      <a class="btn" href="/">back to the start</a>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/thanks.js"></script>
+</body>
+</html>

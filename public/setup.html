@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Patty Pay Setup</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top"><a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay · setup</a></header>
+
+    <section id="form" class="stack hidden">
+      <h1>create the owner account</h1>
+      <p class="small">this page works once, while there are no accounts. the setup code is the SETUP_TOKEN value you added in cPanel.</p>
+      <form id="setupForm" class="card stack" autocomplete="off">
+        <div class="field"><label for="token">setup code</label><input id="token" type="password" required></div>
+        <div class="field"><label for="name">your name</label><input id="name" maxlength="60" required></div>
+        <div class="field"><label for="username">username</label><input id="username" maxlength="60" autocapitalize="none" spellcheck="false" required></div>
+        <div class="field"><label for="password">password (10+ characters)</label><input id="password" type="password" autocomplete="new-password" required></div>
+        <button class="btn ink" type="submit">create owner account</button>
+      </form>
+    </section>
+
+    <section id="done" class="stack hidden">
+      <h1>setup is done.</h1>
+      <p>an owner account exists. you can remove SETUP_TOKEN from cPanel now.</p>
+      <a class="btn ink" href="/admin">go to the dashboard</a>
+    </section>
+
+    <section id="noToken" class="stack hidden">
+      <h1>almost there.</h1>
+      <p>add an environment variable called SETUP_TOKEN (16+ random characters) in cPanel → Setup Node.js App, restart the app, then reload this page.</p>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/setup.js"></script>
+</body>
+</html>

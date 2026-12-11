@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Patty Pay</title>
+  <meta name="description" content="Buy a patty, gift one to a stranger, become a legend.">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap page">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> <span data-bind="businessName">patty pay</span></a>
+      <span class="live off" data-live>live</span>
+    </header>
+
+    <div class="split">
+      <section class="stack col-main">
+        <div class="hero">
+          <h1>buy one.<br>gift one.<br>become a legend.</h1>
+          <img class="mascot" src="/img/mascot.svg" alt="">
+        </div>
+        <p>grab a patty for yourself, add one for someone you'll never meet, or both. gifted patties wait, warm, for the next person.</p>
+
+        <div class="grid2">
+          <div class="stat"><b data-bind="giftedToday">0</b><span>gifted today</span></div>
+          <div class="stat amber"><b data-bind="available">0</b><span>waiting in the pool</span></div>
+        </div>
+
+        <div class="card stack" id="orderBox">
+          <div class="stepper" id="selfStep">
+            <div class="label"><b>for me</b><span>pick it up at the booth with a code</span></div>
+            <div class="ctrl"><button type="button" aria-label="one less for me">−</button><output>0</output><button type="button" aria-label="one more for me">+</button></div>
+          </div>
+          <div class="stepper" id="giftStep">
+            <div class="label"><b>for the pool</b><span>a stranger gets it free</span></div>
+            <div class="ctrl"><button type="button" aria-label="one less for the pool">−</button><output>1</output><button type="button" aria-label="one more for the pool">+</button></div>
+          </div>
+          <div class="total"><span id="summary">1 patty</span><b id="total">$5.00</b></div>
+          <button class="btn chilli big" id="pay" type="button">continue to secure checkout</button>
+          <p class="small muted center" id="payNote">apple pay, google pay and cards on stripe's secure page. we never see your card.</p>
+        </div>
+        <p class="small muted center hidden" id="cashOnly">online orders open soon. you can pay with cash at the booth, and add a patty for the pool there too.</p>
+      </section>
+
+      <aside class="stack col-side">
+        <img class="mascot-hero" src="/img/mascot.svg" alt="">
+        <p class="small muted">paying cash? tell the cashier how many are for you and how many for the pool.</p>
+        <p class="small"><a href="/free">need a patty? tap here.</a> · <a href="/privacy">privacy</a></p>
+      </aside>
+    </div>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/home.js"></script>
+</body>
+</html>

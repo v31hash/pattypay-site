@@ -1,0 +1,119 @@
+// Stripe Checkout: card details are typed on Stripe's own page and never
+// reach this server. A restricted key with "Checkout Sessions: write" is
+// enough.
+const Stripe = require('stripe');
+const config = require('../config');
+const { query } = require('../db');
+const { HttpError } = require('../lib/util');
+const { getSettings } = require('../lib/settings');
+const { markOrderPaid, markOrderStatus, refundOrder } = require('./pool');
+
+const stripe = config.stripeSecretKey ? new Stripe(config.stripeSecretKey, { maxNetworkRetries: 2, timeout: 15000 }) : null;
+
+// 'live' | 'test' | 'demo' | null (not available)
+function paymentMode() {
+  if (stripe) return config.stripeSecretKey.includes('_live_') ? 'live' : 'test';
+  if (config.allowDemoPayments) return 'demo';
+  return null;
+}
+
+async function createCheckout(order) {
+  if (!stripe) throw new HttpError(503, 'Card payments are not set up yet.');
+  const item = (name, description, qty) => ({
+    quantity: qty,
+    price_data: { currency: config.currency, unit_amount: order.price_cents, product_data: { name, description } },
+  });
+  const lineItems = [];
+  if (order.self_qty > 0) lineItems.push(item('Patty for you', 'Pick it up at the booth with the code you get after paying.', order.self_qty));
+  if (order.gift_qty > 0) lineItems.push(item('Gifted patty', 'Goes into the community pool for a stranger.', order.gift_qty));
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: 'payment',
+      line_items: lineItems,
+      client_reference_id: order.id,
+      metadata: { order_id: order.id },
+      payment_intent_data: { metadata: { order_id: order.id } },
+      success_url: `${config.publicOrigin}/thanks?o=${order.id}`,
+      cancel_url: `${config.publicOrigin}/?order=cancelled`,
+      expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+    },
+    { idempotencyKey: `order-${order.id}` },
+  );
+  await query('UPDATE orders SET stripe_session_id = ? WHERE id = ?', [session.id, order.id]);
+  return session.url;
+}
+
+const orderById = async (id) => (id ? (await query('SELECT * FROM orders WHERE id = ?', [id]))[0] : null);
+const orderByPi = async (pi) => (pi ? (await query('SELECT * FROM orders WHERE stripe_payment_intent = ?', [pi]))[0] : null);
+
+// Express handler, mounted with express.raw() so the signature is checked
+// against the exact bytes Stripe sent.
+async function webhook(req, res) {
+  if (!stripe || !config.stripeWebhookSecret) return res.status(503).send('webhook not configured');
+  let event;
+  try {
+    event = stripe.webhooks.constructEvent(req.body, req.get('stripe-signature') || '', config.stripeWebhookSecret, 300);
+  } catch {
+    return res.status(400).send('bad signature');
+  }
+
+  // Each event is handled once.
+  const r = await query('INSERT IGNORE INTO stripe_events (id, type) VALUES (?, ?)', [event.id, event.type]);
+  if (!r.affectedRows) return res.json({ received: true, duplicate: true });
+
+  try {
+    await handle(event);
+    res.json({ received: true });
+  } catch (err) {
+    console.error('stripe webhook failed', event.type, event.id, err);
+    // Forget it so Stripe's automatic retry is processed again.
+    await query('DELETE FROM stripe_events WHERE id = ?', [event.id]).catch(() => {});
+    res.status(500).send('error');
+  }
+}
+
+async function handle(event) {
+  const obj = event.data.object;
+  switch (event.type) {
+    case 'checkout.session.completed':
+    case 'checkout.session.async_payment_succeeded': {
+      if (obj.payment_status !== 'paid') return; // some methods finish later
+      const order = await orderById(obj.metadata?.order_id || obj.client_reference_id);
+      if (!order) return console.warn('paid session for unknown order', obj.id);
+      if (obj.amount_total !== order.amount_cents || obj.currency !== config.currency) {
+        // Never trust a mismatch: leave it for the owner to check in Stripe.
+        await query("INSERT INTO ledger (type, order_id, note) VALUES ('note', ?, ?)", [
+          order.id,
+          `Amount mismatch: Stripe ${obj.amount_total} ${obj.currency}, expected ${order.amount_cents} ${config.currency}. Not applied.`,
+        ]);
+        return;
+      }
+      const s = await getSettings();
+      await markOrderPaid(order.id, { paymentIntent: obj.payment_intent, pickupDays: s.pickupDays });
+      return;
+    }
+    case 'checkout.session.async_payment_failed': {
+      if (obj.metadata?.order_id) await markOrderStatus(obj.metadata.order_id, 'failed');
+      return;
+    }
+    case 'checkout.session.expired': {
+      if (obj.metadata?.order_id) await markOrderStatus(obj.metadata.order_id, 'expired');
+      return;
+    }
+    case 'charge.refunded': {
+      const order = await orderByPi(obj.payment_intent);
+      if (!order) return;
+      await refundOrder(order.id, { full: obj.amount_refunded >= obj.amount, note: 'Refunded in Stripe' });
+      return;
+    }
+    case 'charge.dispute.created': {
+      const order = await orderByPi(obj.payment_intent);
+      if (!order) return;
+      await refundOrder(order.id, { full: true, note: 'Disputed in Stripe' });
+      return;
+    }
+    default:
+  }
+}
+
+module.exports = { paymentMode, createCheckout, webhook };

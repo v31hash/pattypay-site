@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Patty Pay Register</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#231A14">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="ink">
+  <main class="wrap wide">
+    <header class="top">
+      <a class="brand" href="/register"><img src="/img/patty.svg" alt=""> patty pay · register</a>
+      <span class="row"><span class="live off" data-live>live</span><span class="small muted" id="who"></span></span>
+    </header>
+
+    <!-- Sign in -->
+    <section id="login" class="stack narrow-col hidden">
+      <h2>sign in to the register</h2>
+      <form id="loginForm" class="stack" autocomplete="on">
+        <div class="field"><label for="username">username</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+        <div class="field"><label for="password">password</label><input id="password" type="password" autocomplete="current-password" required></div>
+        <button class="btn amber" type="submit">sign in</button>
+      </form>
+    </section>
+
+    <!-- Register -->
+    <div id="app" class="register hidden">
+      <section class="stack">
+        <div class="row between"><span class="muted">free patties waiting in the pool</span><span class="muted" id="today"></span></div>
+        <div class="row"><span class="bignum" id="available">0</span></div>
+        <p class="muted" id="heldLine">0 held by open free codes</p>
+        <p class="small muted" id="closedNote" hidden>the booth is marked closed: customers can't claim free patties right now.</p>
+
+        <form class="row" id="redeemForm" autocomplete="off">
+          <label for="code" class="sr-only">code</label>
+          <input id="code" class="code" maxlength="7" placeholder="CODE" autocapitalize="characters" spellcheck="false">
+          <button class="btn chilli fit" type="submit">redeem</button>
+        </form>
+        <p class="small muted">4-character codes are free patties. 6-character codes are online orders to pick up.</p>
+        <div id="result" class="result hidden" role="status" aria-live="polite"></div>
+
+        <div class="statrow">
+          <div><span>gifted</span><b id="sGifted">0</b></div>
+          <div><span>free given</span><b id="sClaimed">0</b></div>
+          <div><span>pickups</span><b id="sPickups">0</b></div>
+          <div><span>taken in</span><b id="sRaised">$0</b></div>
+        </div>
+      </section>
+
+      <section class="stack">
+        <div class="card dark stack">
+          <h3>cash sale</h3>
+          <div class="stepper" id="cashSelf">
+            <div class="label"><b>for the customer</b><span>hand it over now</span></div>
+            <div class="ctrl"><button type="button" aria-label="one less">−</button><output>1</output><button type="button" aria-label="one more">+</button></div>
+          </div>
+          <div class="stepper" id="cashGift">
+            <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
+            <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
+          </div>
+          <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
+          <button class="btn amber" id="cashGo" type="button">record cash sale</button>
+        </div>
+
+        <details class="card dark">
+          <summary class="display">open free codes</summary>
+          <ul class="list" id="vouchers"></ul>
+        </details>
+
+        <details class="card dark">
+          <summary class="display">activity</summary>
+          <ul class="list small" id="activity"></ul>
+        </details>
+
+        <div class="row">
+          <a class="link hidden" id="adminLink" href="/admin">dashboard</a>
+          <button class="link" id="logout" type="button">sign out</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/register.js"></script>
+</body>
+</html>
