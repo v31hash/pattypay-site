@@ -1,6 +1,3 @@
-# MOVE THIS FILE to .github/workflows/deploy.yml in the repo (create the folders).
-# It was saved here because that folder could not be written remotely.
-#
 # Uploads the app to cPanel over FTPS on every push to main, then tells
 # cPanel's Node.js runner (Passenger) to restart.
 #
