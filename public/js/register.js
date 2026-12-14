@@ -1,20 +1,8 @@
 (function () {
-  const { $, el, api, money, toast, poll, stepper, plural, time } = PP;
+  const { $, el, api, money, toast, poll, stepper, plural, time, activityLine } = PP;
   let state = null;
   let started = false;
 
-  const LABELS = {
-    gift: 'gifted to the pool',
-    sale: 'sold',
-    redeem: 'free patty given',
-    pickup: 'online order picked up',
-    adjust: 'pool corrected',
-    refund: 'refunded',
-    note: 'note',
-    settings: 'settings changed',
-    account: 'accounts',
-    signin: 'signed in',
-  };
 
   const cashSelf = stepper($('#cashSelf'), { min: 0, max: 50, value: 1, onChange: updateCash });
   const cashGift = stepper($('#cashGift'), { min: 0, max: 50, value: 0, onChange: updateCash });
@@ -33,7 +21,7 @@
   function render(s) {
     state = s;
     $('#who').textContent = `${s.user.name} · ${s.user.role}`;
-    $('#adminLink').classList.toggle('hidden', !['owner', 'admin'].includes(s.user.role));
+    $('#adminLink').classList.toggle('hidden', !s.user.dashboard);
     $('#available').textContent = s.pool.available;
     $('#heldLine').textContent = `${plural(s.pool.held, 'held', 'held')} by open free codes`;
     $('#closedNote').hidden = s.boothOpen;
@@ -49,14 +37,7 @@
         : [el('li', { class: 'muted', text: 'none right now' })]),
     );
     $('#activity').replaceChildren(
-      ...s.activity.map((a) =>
-        el(
-          'li',
-          {},
-          el('span', {}, `${LABELS[a.type] || a.type}${a.code ? ` · ${a.code}` : ''}${a.patties_delta ? ` (${a.patties_delta > 0 ? '+' : ''}${a.patties_delta})` : ''}${a.actor ? ` · ${a.actor}` : ''}`),
-          el('span', { class: 'muted', text: time(a.at) }),
-        ),
-      ),
+      ...s.activity.map((a) => el('li', {}, el('span', { text: activityLine(a, s.currency, { showMoney: false }) }), el('span', { class: 'muted', text: time(a.at) }))),
     );
     updateCash();
   }
@@ -111,8 +92,9 @@
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
+      const r = await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
       $('#password').value = '';
+      if (r.mustChangePassword) return location.assign('/new-password?next=/register');
       start();
     } catch (err) {
       toast(err.message, 'bad');
@@ -135,7 +117,8 @@
   }
 
   api('/api/auth/me').then(({ user }) => {
-    if (user) start();
+    if (user && user.mustChangePassword) location.assign('/new-password?next=/register');
+    else if (user) start();
     else $('#login').classList.remove('hidden');
   });
 })();

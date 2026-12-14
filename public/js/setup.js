@@ -15,7 +15,14 @@
     try {
       await api('/api/auth/setup', {
         method: 'POST',
-        body: { token: $('#token').value, name: $('#name').value, username: $('#username').value, password: $('#password').value },
+        body: {
+          token: $('#token').value,
+          firstName: $('#first').value,
+          lastName: $('#last').value,
+          email: $('#email').value,
+          username: $('#username').value,
+          password: $('#password').value,
+        },
       });
       show('done');
     } catch (err) {

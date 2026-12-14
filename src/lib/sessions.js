@@ -11,6 +11,7 @@ const DEVICE_COOKIE = config.secureCookies ? '__Host-pp_dev' : 'pp_dev';
 // Seconds. Cashiers stay signed in for a shift on the register tablet.
 const LIFETIME = {
   owner: { absolute: 12 * 3600, idle: 2 * 3600 },
+  developer: { absolute: 12 * 3600, idle: 2 * 3600 },
   admin: { absolute: 12 * 3600, idle: 2 * 3600 },
   cashier: { absolute: 14 * 3600, idle: 14 * 3600 },
 };
@@ -67,22 +68,34 @@ async function attachUser(req, res, next) {
     const id = hmac(token, 'sess');
     const [row] = await query(
       `SELECT s.id AS sid, TIMESTAMPDIFF(SECOND, s.last_seen, NOW()) AS idle_for, s.idle_seconds,
-              u.id, u.role, u.name, u.username
+              u.id, u.role, u.first_name, u.last_name, u.username, u.email, u.must_change_password
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ? AND s.expires_at > NOW() AND u.active = 1`,
       [id],
     );
     if (!row || row.idle_for > row.idle_seconds) return next();
     if (row.idle_for > 60) await query('UPDATE sessions SET last_seen = NOW() WHERE id = ?', [id]);
-    req.user = { id: row.id, role: row.role, name: row.name, username: row.username, sid: row.sid };
+    req.user = {
+      id: row.id,
+      role: row.role,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      name: [row.first_name, row.last_name].filter(Boolean).join(' '),
+      username: row.username,
+      email: row.email,
+      mustChangePassword: Boolean(row.must_change_password),
+      sid: row.sid,
+    };
     next();
   } catch (err) {
     next(err);
   }
 }
 
+// Also holds back anyone who must choose a new password first.
 const requireRole = (...roles) => (req, res, next) => {
   if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
+  if (req.user.mustChangePassword) return res.status(403).json({ error: 'Choose a new password first.', mustChangePassword: true });
   if (!roles.includes(req.user.role)) return res.status(403).json({ error: "Your account can't do that." });
   next();
 };

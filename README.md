@@ -32,19 +32,41 @@ If Mike never comes, his code expires and the held patty goes back to the pool.
 | `/register` | cashier tablet (any account can sign in) |
 | `/admin` | owner and admin dashboard |
 | `/setup` | creates the owner account once, then does nothing |
+| `/join` | finish an account from an email invite |
+| `/forgot`, `/reset` | ask for and use a password reset link |
+| `/new-password` | choose your own password after signing in with a starting one |
 
 ## Roles
 
-| Can do | Owner | Admin | Cashier |
-| --- | :---: | :---: | :---: |
-| Redeem codes, record cash sales | ✓ | ✓ | ✓ |
-| See the pool and today's activity | ✓ | ✓ | ✓ |
-| Correct the pool, see orders | ✓ | ✓ | |
-| Change price and settings | ✓ | ✓ | |
-| Add, pause and reset Admin and Cashier accounts | ✓ | | |
-| Sign everyone out | ✓ | | |
+| Can do | Owner | Developer | Admin | Cashier |
+| --- | :---: | :---: | :---: | :---: |
+| Redeem codes, record cash sales | ✓ | ✓ | ✓ | ✓ |
+| See the pool, orders and activity | ✓ | ✓ | ✓ | ✓ |
+| Settings, price, pool corrections | ✓ | ✓ | ✓ | |
+| System tab: Stripe, webhook, email, visitor IP, recent errors | ✓ | ✓ | | |
+| See the team, send password reset links | ✓ | ✓ | | |
+| Sign everyone out (lost tablet) | ✓ | ✓ | | |
+| Add people, invites, change roles, pause or unpause | ✓ | | | |
 
-Stripe keys are environment variables in cPanel, so no account can see or change them.
+The app always keeps at least one active owner. The developer role is for whoever
+looks after the app: support, not staffing decisions. The owner can pause it.
+
+## Accounts
+
+- Every new account has a **first name, last name, email, username and password**.
+  Full names show on the register and in activity.
+- Sign in with the **username or the email**.
+- **Adding someone** (owner, Team tab), two ways:
+  - **Set it up now:** the owner types everything, including a starting password.
+    With "ask them to choose a new password" ticked (the default), the person must
+    pick their own password the first time they sign in.
+  - **Email an invite:** the person gets a link to choose their own name, username
+    and password. The link **expires after 3 days** and **works once**. The owner can
+    resend (a new link) or cancel it.
+- **Forgotten passwords:** "forgot your password?" on the sign-in pages emails a reset
+  link (works once, lasts 2 hours). The owner or developer can also send one from Team.
+- Without email set up (`SMTP_*` settings), invites and reset links still work: the
+  dashboard shows the link to copy and send by text or WhatsApp.
 
 ## Security, in short
 
@@ -54,6 +76,8 @@ Stripe keys are environment variables in cPanel, so no account can see or change
   15 minutes. Sessions live in the database and end when an account is paused.
 - Pages run with a strict Content Security Policy (no inline scripts), and
   every change must come from the site's own pages.
+- Invite and reset links are long random tokens, stored only as a keyed hash, used
+  once, and short-lived. Opening one removes it from the address bar.
 - Not included: two-step (2FA) sign-in. Use long passwords, especially for the
   owner, or ask for 2FA to be added.
 
@@ -74,7 +98,7 @@ deploy/github-deploy.yml  GitHub Action: move to .github/workflows/deploy.yml
 
 ## Run it on your computer
 
-You need Node.js 18+ and MySQL or MariaDB.
+You need Node.js 20+ and MySQL or MariaDB.
 
 ```bash
 npm install

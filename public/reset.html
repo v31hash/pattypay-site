@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Reset Your Password</title>
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay</a>
+    </header>
+
+    <!-- ASK-FOR-A-LINK -->
+    <section id="ask" class="stack hidden">
+      <h1>forgot your password?</h1>
+      <p>enter the email on your account. we'll send a link to choose a new password.</p>
+      <form id="askForm" class="card stack">
+        <div class="field"><label for="aEmail">email</label><input id="aEmail" type="email" autocomplete="email" required></div>
+        <button class="btn ink" type="submit">send me a link</button>
+      </form>
+      <p class="small muted">no email on your account? ask the owner to reset it for you.</p>
+    </section>
+
+    <!-- LINK-SENT -->
+    <section id="sent" class="stack hidden">
+      <h1>check your email.</h1>
+      <p>if an account uses that email, a link is on its way. it works once and expires in 2 hours.</p>
+      <a class="btn" href="/register">back to sign in</a>
+    </section>
+
+    <!-- CHOOSE-A-PASSWORD -->
+    <section id="choose" class="stack hidden">
+      <h1>choose a new password.</h1>
+      <p>for the account <b id="rUser"></b>.</p>
+      <form id="chooseForm" class="card stack">
+        <div class="field"><label for="rPass">new password (10+ characters)</label><input id="rPass" type="password" autocomplete="new-password" required></div>
+        <div class="field"><label for="rPass2">new password again</label><input id="rPass2" type="password" autocomplete="new-password" required></div>
+        <button class="btn ink" type="submit">save my new password</button>
+      </form>
+    </section>
+
+    <!-- LINK-NOT-VALID -->
+    <section id="invalid" class="stack hidden">
+      <h1>this reset link doesn't work anymore.</h1>
+      <p>it may have expired (links last 2 hours) or been used already.</p>
+      <a class="btn ink" href="/forgot">send me a new link</a>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/reset.js"></script>
+</body>
+</html>

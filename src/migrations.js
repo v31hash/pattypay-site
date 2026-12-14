@@ -100,6 +100,56 @@ const STEPS = [
       ) ENGINE=InnoDB`,
     ],
   },
+  {
+    name: '002_accounts',
+    sql: [
+      // Names split into first and last, a required email for new
+      // accounts, the developer role, and "change password at first sign-in".
+      `ALTER TABLE users MODIFY role ENUM('owner','admin','cashier','developer') NOT NULL`,
+      `ALTER TABLE users ADD COLUMN first_name VARCHAR(40) NOT NULL DEFAULT '' AFTER role`,
+      `ALTER TABLE users ADD COLUMN last_name VARCHAR(40) NOT NULL DEFAULT '' AFTER first_name`,
+      `ALTER TABLE users ADD COLUMN email VARCHAR(190) NULL AFTER username`,
+      `ALTER TABLE users ADD UNIQUE KEY users_email (email)`,
+      `ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0 AFTER password_hash`,
+      // "Beder Berhan" -> first "Beder", last "Berhan".
+      `UPDATE users SET first_name = LEFT(SUBSTRING_INDEX(TRIM(name), ' ', 1), 40),
+                        last_name = LEFT(TRIM(SUBSTRING(TRIM(name), CHAR_LENGTH(SUBSTRING_INDEX(TRIM(name), ' ', 1)) + 1)), 40)
+        WHERE first_name = ''`,
+      `ALTER TABLE users DROP COLUMN name`,
+      `CREATE TABLE invites (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        email VARCHAR(190) NOT NULL,
+        role ENUM('owner','admin','cashier','developer') NOT NULL,
+        invited_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME NULL,
+        cancelled_at DATETIME NULL,
+        user_id INT NULL,
+        INDEX (email)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      `CREATE TABLE password_resets (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        user_id INT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME NULL,
+        INDEX (user_id),
+        CONSTRAINT fk_resets_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE error_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        method VARCHAR(10) NULL,
+        path VARCHAR(255) NULL,
+        message VARCHAR(500) NOT NULL,
+        INDEX (at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {
@@ -122,7 +172,9 @@ async function migrate(log = console.log) {
         try {
           await conn.query(sql);
         } catch (err) {
-          if (err.code !== 'ER_TABLE_EXISTS_ERROR') throw new Error(`${step.name}: ${err.message}`);
+          // Already done by an earlier, interrupted run of this step.
+          const done = ['ER_TABLE_EXISTS_ERROR', 'ER_DUP_FIELDNAME', 'ER_DUP_KEYNAME', 'ER_CANT_DROP_FIELD_OR_KEY', 'ER_BAD_FIELD_ERROR'];
+          if (!done.includes(err.code)) throw new Error(`${step.name}: ${err.message}`);
         }
       }
       await conn.query('INSERT INTO schema_migrations (name) VALUES (?)', [step.name]);

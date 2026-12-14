@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Join Patty Pay</title>
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay</a>
+    </header>
+
+    <!-- JOIN-FORM -->
+    <section id="form" class="stack hidden">
+      <h1>welcome to the team.</h1>
+      <p><span id="invitedBy">the owner</span> invited you as <span class="tag amber" id="role">cashier</span>. set up your account to start.</p>
+      <form id="joinForm" class="card stack" autocomplete="on">
+        <div class="field">
+          <label for="jEmail">email</label>
+          <input id="jEmail" type="email" readonly class="locked">
+          <span class="small muted">from your invite. ask the owner if it's wrong.</span>
+        </div>
+        <div class="name-pair">
+          <div class="field"><label for="jFirst">first name</label><input id="jFirst" maxlength="40" autocomplete="given-name" required></div>
+          <div class="field"><label for="jLast">last name</label><input id="jLast" maxlength="40" autocomplete="family-name" required></div>
+        </div>
+        <p class="small muted">your full name shows on the register and in activity.</p>
+        <div class="field">
+          <label for="jUser">username</label>
+          <input id="jUser" maxlength="60" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          <span class="small" id="userHint" aria-live="polite"></span>
+        </div>
+        <div class="field">
+          <label for="jPass">password</label>
+          <input id="jPass" type="password" autocomplete="new-password" required>
+          <span class="small muted">at least 10 characters.</span>
+        </div>
+        <div class="field">
+          <label for="jPass2">password again</label>
+          <input id="jPass2" type="password" autocomplete="new-password" required>
+        </div>
+        <button class="btn chilli" type="submit">create my account</button>
+      </form>
+      <p class="small muted">after this you're signed in. later, sign in with your username or email.</p>
+    </section>
+
+    <!-- LINK-NOT-VALID -->
+    <section id="invalid" class="stack hidden">
+      <h1>this invite link doesn't work anymore.</h1>
+      <p>it may have expired, been used already, or been cancelled. invite links last 3 days and work once.</p>
+      <div class="card stack">
+        <b>what to do</b>
+        <p>already set up your account? sign in instead.</p>
+        <p>otherwise, ask the person who invited you to send a new invite.</p>
+      </div>
+      <a class="btn ink" href="/register">go to sign in</a>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/join.js"></script>
+</body>
+</html>

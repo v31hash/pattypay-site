@@ -1,14 +1,16 @@
 // Creates an account, or resets its password if the username exists.
-// Use it from cPanel's Terminal (after "source .../activate" from the
-// Node.js App page) if you can't use the /setup page:
+// Use it from cPanel's Terminal (after the "source .../activate" command
+// from the Node.js App page) if you can't use the /setup page:
 //
-//   node scripts/create-user.js --role owner --username sam --name "Sam"
+//   node scripts/create-user.js --role owner --username sam --first Sam --last Lee --email sam@example.com
 //
-// It asks for the password. You can also pass it in PATTYPAY_PASSWORD.
+// Roles: owner, developer, admin, cashier. It asks for the password, or
+// reads it from PATTYPAY_PASSWORD.
 const readline = require('node:readline');
 const { migrate } = require('../src/migrations');
 const { pool, query } = require('../src/db');
 const { hashPassword } = require('../src/lib/util');
+const accounts = require('../src/services/accounts');
 
 const args = {};
 const argv = process.argv.slice(2);
@@ -28,21 +30,21 @@ function ask(prompt) {
 }
 
 (async () => {
-  const role = args.role;
-  const username = String(args.username || '').trim().toLowerCase();
-  const name = args.name || username;
-  if (!['owner', 'admin', 'cashier'].includes(role)) throw new Error('--role must be owner, admin or cashier');
-  if (!/^[a-z0-9._-]{3,60}$/.test(username)) throw new Error('--username: 3 to 60 letters, numbers, dots, dashes or underscores');
+  const role = accounts.cleanRole(args.role);
+  const username = accounts.cleanUsername(args.username);
   await migrate(() => {});
-  const password = await ask('Password (10+ characters): ');
-  if (password.length < 10) throw new Error('Password must be at least 10 characters.');
+  const password = accounts.checkPassword(await ask('Password (10+ characters): '));
   const [existing] = await query('SELECT id FROM users WHERE username = ?', [username]);
   if (existing) {
-    await query('UPDATE users SET password_hash = ?, role = ?, active = 1, failed_logins = 0, locked_until = NULL WHERE id = ?', [hashPassword(password), role, existing.id]);
+    await query(
+      'UPDATE users SET password_hash = ?, role = ?, active = 1, must_change_password = 0, failed_logins = 0, locked_until = NULL WHERE id = ?',
+      [hashPassword(password), role, existing.id],
+    );
     await query('DELETE FROM sessions WHERE user_id = ?', [existing.id]);
     console.log(`Updated ${username} (${role}). Their old sign-ins were ended.`);
   } else {
-    await query('INSERT INTO users (role, name, username, password_hash) VALUES (?, ?, ?, ?)', [role, name, username, hashPassword(password)]);
+    if (!args.email) throw new Error('--email is required for a new account');
+    await accounts.createUser({ role, firstName: args.first, lastName: args.last, email: args.email, username, password });
     console.log(`Created ${role} account ${username}.`);
   }
 })()

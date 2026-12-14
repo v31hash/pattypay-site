@@ -74,6 +74,10 @@ app.get('/thanks', page('thanks.html'));
 app.get('/register', page('register.html'));
 app.get('/admin', page('admin.html'));
 app.get('/setup', page('setup.html'));
+app.get('/join', page('join.html'));
+app.get('/reset', page('reset.html'));
+app.get('/forgot', page('reset.html'));
+app.get('/new-password', page('new-password.html'));
 app.get('/privacy', page('privacy.html'));
 app.use(
   express.static(publicDir, {
@@ -93,6 +97,10 @@ app.use((err, req, res, next) => {
   if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') return res.status(400).json({ error: 'Bad request.' });
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.extra || {}) });
   console.error('unhandled error', req.method, req.path, err);
+  // Kept for the system tab: the newest 200 only.
+  query('INSERT INTO error_log (method, path, message) VALUES (?, ?, ?)', [req.method, req.path.slice(0, 255), String(err?.message || err).slice(0, 500)])
+    .then(() => query('DELETE FROM error_log WHERE id < (SELECT id FROM (SELECT id FROM error_log ORDER BY id DESC LIMIT 1 OFFSET 199) AS t)'))
+    .catch(() => {});
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 

@@ -234,7 +234,8 @@ async function openFreeVouchers() {
 
 async function recentActivity(limit) {
   return query(
-    `SELECT l.id, l.at, l.type, l.patties_delta, l.cents, l.note, u.name AS actor, v.code
+    `SELECT l.id, l.at, l.type, l.patties_delta, l.cents, l.note,
+            TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor, u.role AS actor_role, v.code
        FROM ledger l
        LEFT JOIN users u ON u.id = l.actor_id
        LEFT JOIN vouchers v ON v.id = l.voucher_id

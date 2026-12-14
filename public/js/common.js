@@ -41,6 +41,10 @@
       /* not JSON */
     }
     if (!res.ok) {
+      // Signed in with a starting password: choose a new one first.
+      if (data.mustChangePassword && !location.pathname.startsWith('/new-password')) {
+        location.assign(`/new-password?next=${encodeURIComponent(location.pathname)}`);
+      }
       const err = new Error(data.error || `Something went wrong (${res.status}).`);
       err.status = res.status;
       err.data = data;
@@ -123,6 +127,30 @@
     }
     document.body.append(box);
     setTimeout(() => box.remove(), 4500);
+  };
+
+  // One line of the activity list, e.g. "free patty given · K7QP (-1) · Jordan Lee".
+  const ACTIVITY = {
+    gift: 'gifted to the pool',
+    sale: 'sold',
+    redeem: 'free patty given',
+    pickup: 'online order picked up',
+    adjust: 'pool corrected',
+    refund: 'refunded',
+    note: 'note',
+    settings: 'settings changed',
+    account: 'accounts',
+    signin: 'signed in',
+  };
+  PP.activityLine = (a, currency, { showMoney = true } = {}) => {
+    const parts = [ACTIVITY[a.type] || a.type];
+    if (a.code) parts.push(a.code);
+    let line = parts.join(' · ');
+    if (a.patties_delta) line += ` (${a.patties_delta > 0 ? '+' : ''}${a.patties_delta})`;
+    if (showMoney && a.cents) line += ` · ${PP.money(a.cents, currency)}`;
+    if (a.actor) line += ` · ${a.actor}${a.actor_role === 'developer' ? ' (developer)' : ''}`;
+    if (a.note && a.type !== 'signin' && showMoney) line += ` · ${a.note}`;
+    return line;
   };
 
   window.PP = PP;

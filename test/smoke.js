@@ -52,16 +52,19 @@ const ok = (r, label) => {
   const anon = client();
 
   // Setup and accounts
-  assert.equal((await anon('/api/auth/setup', { method: 'POST', body: { token: 'wrong-token-xxxxxxxx', name: 'x', username: 'xxx', password: 'aaaaaaaaaaaa' } })).status, 403);
-  ok(await owner('/api/auth/setup', { method: 'POST', body: { token: TOKEN, name: 'Olivia', username: 'olivia', password: 'owner-password-1' } }), 'setup');
-  assert.equal((await anon('/api/auth/setup', { method: 'POST', body: { token: TOKEN, name: 'y', username: 'yyy', password: 'aaaaaaaaaaaa' } })).status, 409);
-  ok(await owner('/api/admin/users', { method: 'POST', body: { role: 'cashier', name: 'Carl', username: 'carl', password: 'cashier-pass-1' } }), 'add cashier');
-  ok(await owner('/api/admin/users', { method: 'POST', body: { role: 'admin', name: 'Ada', username: 'ada', password: 'admin-pass-123' } }), 'add admin');
+  const person = (role, first, last, username, password, extra = {}) => ({ role, firstName: first, lastName: last, username, password, email: `${username}@example.com`, mustChangePassword: false, ...extra });
+  assert.equal((await anon('/api/auth/setup', { method: 'POST', body: { token: 'wrong-token-xxxxxxxx', firstName: 'x', lastName: 'y', email: 'x@example.com', username: 'xxx', password: 'aaaaaaaaaaaa' } })).status, 403);
+  ok(await owner('/api/auth/setup', { method: 'POST', body: { token: TOKEN, firstName: 'Olivia', lastName: 'Owner', email: 'olivia@example.com', username: 'olivia', password: 'owner-password-1' } }), 'setup');
+  assert.equal((await anon('/api/auth/setup', { method: 'POST', body: { token: TOKEN, firstName: 'y', lastName: 'y', email: 'y@example.com', username: 'yyy', password: 'aaaaaaaaaaaa' } })).status, 409);
+  ok(await owner('/api/admin/users', { method: 'POST', body: person('cashier', 'Carl', 'Mendes', 'carl', 'cashier-pass-1') }), 'add cashier');
+  ok(await owner('/api/admin/users', { method: 'POST', body: person('admin', 'Ada', 'Lovelace', 'ada', 'admin-pass-123') }), 'add admin');
+  assert.equal((await owner('/api/admin/users', { method: 'POST', body: person('admin', 'Dup', 'Email', 'dup', 'admin-pass-123', { email: 'ada@example.com' }) })).status, 409, 'email must be unique');
+  assert.equal((await owner('/api/admin/users', { method: 'POST', body: person('admin', 'No', 'Email', 'noemail', 'admin-pass-123', { email: '' }) })).status, 400, 'email required');
   ok(await cashier('/api/auth/login', { method: 'POST', body: { username: 'carl', password: 'cashier-pass-1' } }), 'cashier login');
   assert.equal((await cashier('/api/admin/overview')).status, 403, 'cashier blocked from dashboard');
   const admin = client();
   ok(await admin('/api/auth/login', { method: 'POST', body: { username: 'ada', password: 'admin-pass-123' } }), 'admin login');
-  assert.equal((await admin('/api/admin/users')).status, 403, 'admin blocked from accounts');
+  assert.equal((await admin('/api/admin/team')).status, 403, 'admin blocked from the team');
   ok(await admin('/api/admin/overview'), 'admin overview');
   console.log('ok  accounts and roles');
 
@@ -132,11 +135,99 @@ const ok = (r, label) => {
     console.log('ok  pool adjust');
 
     // Paused cashier loses access at once
-    const users = ok(await owner('/api/admin/users'), 'users').users;
+    const users = ok(await owner('/api/admin/team'), 'team').users;
     const carl = users.find((u) => u.username === 'carl');
     ok(await owner(`/api/admin/users/${carl.id}`, { method: 'PATCH', body: { active: false } }), 'pause');
     assert.equal((await cashier('/api/register/state')).status, 401);
     console.log('ok  pausing an account signs it out');
+  }
+
+
+  // ---------------------------------------------------------------- accounts
+  if (!process.env.STRIPE_WEBHOOK_SECRET) {
+    // Sign in with an email instead of a username
+    const byEmail = client();
+    ok(await byEmail('/api/auth/login', { method: 'POST', body: { username: 'Olivia@Example.com', password: 'owner-password-1' } }), 'login by email');
+    const meData = ok(await byEmail('/api/auth/me'), 'me').user;
+    assert.equal(meData.name, 'Olivia Owner');
+
+    // Invite (no email server here, so the link comes back to the owner)
+    const inv = ok(await owner('/api/admin/invites', { method: 'POST', body: { email: 'jordan@example.com', role: 'cashier' } }), 'invite');
+    assert.equal(inv.emailed, false);
+    const token = new URL(inv.link).searchParams.get('t');
+    const info = ok(await anon(`/api/auth/invite?t=${token}`), 'invite info');
+    assert.equal(info.valid, true);
+    assert.equal(info.email, 'jordan@example.com');
+    assert.equal(info.role, 'cashier');
+    assert.equal(ok(await anon('/api/auth/username-available?u=carl'), 'uname').available, false);
+    assert.equal(ok(await anon('/api/auth/username-available?u=jordan'), 'uname').available, true);
+    const jordan = client();
+    const joined = ok(await jordan('/api/auth/invite', { method: 'POST', body: { token, firstName: 'Jordan', lastName: 'Lee', username: 'jordan', password: 'jordan-pass-1' } }), 'accept invite');
+    assert.equal(joined.home, '/register');
+    const reg = ok(await jordan('/api/register/state'), 'invited cashier can use the register');
+    assert.equal(reg.user.name, 'Jordan Lee');
+    assert.equal((await anon('/api/auth/invite', { method: 'POST', body: { token, firstName: 'X', lastName: 'Y', username: 'again1', password: 'xxxxxxxxxxxx' } })).status, 410, 'invite works once');
+    assert.equal(ok(await anon(`/api/auth/invite?t=${token}`), 'used').valid, false);
+    assert.equal((await owner('/api/admin/invites', { method: 'POST', body: { email: 'jordan@example.com', role: 'admin' } })).status, 409, 'no invite for an existing email');
+
+    // Resend replaces the link; cancel stops it
+    const inv2 = ok(await owner('/api/admin/invites', { method: 'POST', body: { email: 'pat@example.com', role: 'admin' } }), 'invite 2');
+    const team1 = ok(await owner('/api/admin/team'), 'team');
+    const pending = team1.invites.find((i) => i.email === 'pat@example.com');
+    const re = ok(await owner(`/api/admin/invites/${pending.id}/resend`, { method: 'POST' }), 'resend');
+    assert.equal(ok(await anon(`/api/auth/invite?t=${new URL(inv2.link).searchParams.get('t')}`), 'old link').valid, false, 'old link stops working');
+    ok(await owner(`/api/admin/invites/${pending.id}/cancel`, { method: 'POST' }), 'cancel');
+    assert.equal(ok(await anon(`/api/auth/invite?t=${new URL(re.link).searchParams.get('t')}`), 'cancelled').valid, false);
+    console.log('ok  email invites: create, join once, resend, cancel');
+
+    // Set up now with "choose a new password at first sign-in"
+    ok(await owner('/api/admin/users', { method: 'POST', body: person('cashier', 'Sam', 'New', 'samnew', 'starting-pass-1', { mustChangePassword: true }) }), 'create with must change');
+    const sam = client();
+    const l = ok(await sam('/api/auth/login', { method: 'POST', body: { username: 'samnew', password: 'starting-pass-1' } }), 'sam login');
+    assert.equal(l.mustChangePassword, true);
+    const blocked = await sam('/api/register/state');
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.data.mustChangePassword, true);
+    assert.equal((await sam('/api/auth/password', { method: 'POST', body: { current: 'starting-pass-1', next: 'starting-pass-1' } })).status, 400, 'must differ');
+    ok(await sam('/api/auth/password', { method: 'POST', body: { current: 'starting-pass-1', next: 'sams-own-pass-1' } }), 'sam changes password');
+    ok(await sam('/api/register/state'), 'sam can use the register now');
+    console.log('ok  starting password must be changed at first sign-in');
+
+    // Developer: support, not staffing
+    ok(await owner('/api/admin/users', { method: 'POST', body: person('developer', 'Dev', 'Eloper', 'dev', 'developer-pass-1') }), 'add developer');
+    const dev = client();
+    ok(await dev('/api/auth/login', { method: 'POST', body: { username: 'dev', password: 'developer-pass-1' } }), 'dev login');
+    const ov = ok(await dev('/api/admin/overview'), 'dev overview');
+    assert.equal(ov.can.teamManage, false);
+    assert.equal(ov.can.system, true);
+    const devTeam = ok(await dev('/api/admin/team'), 'dev sees team');
+    ok(await dev('/api/admin/system'), 'dev sees system');
+    ok(await dev('/api/admin/settings', { method: 'PATCH', body: { voucherMinutes: 15 } }), 'dev settings');
+    assert.equal((await dev('/api/admin/users', { method: 'POST', body: person('cashier', 'No', 'Way', 'noway', 'xxxxxxxxxxxx') })).status, 403, 'dev cannot add people');
+    assert.equal((await dev('/api/admin/invites', { method: 'POST', body: { email: 'no@example.com', role: 'cashier' } })).status, 403, 'dev cannot invite');
+    const jordanRow = devTeam.users.find((u) => u.username === 'jordan');
+    assert.equal((await dev(`/api/admin/users/${jordanRow.id}`, { method: 'PATCH', body: { active: false } })).status, 403, 'dev cannot pause');
+    assert.equal((await dev(`/api/admin/users/${jordanRow.id}`, { method: 'PATCH', body: { role: 'admin' } })).status, 403, 'dev cannot change roles');
+    assert.equal((await admin('/api/admin/system')).status, 403, 'admin has no system tab');
+    console.log('ok  developer: settings, team view and system, but no staffing');
+
+    // Password reset link (sent by the developer), used once
+    const link = ok(await dev(`/api/admin/users/${jordanRow.id}/reset-link`, { method: 'POST' }), 'reset link');
+    const rt = new URL(link.link).searchParams.get('t');
+    assert.equal(ok(await anon(`/api/auth/reset?t=${rt}`), 'reset info').username, 'jordan');
+    ok(await anon('/api/auth/reset', { method: 'POST', body: { token: rt, password: 'jordan-new-pass-1' } }), 'use reset');
+    assert.equal((await anon('/api/auth/reset', { method: 'POST', body: { token: rt, password: 'jordan-new-pass-2' } })).status, 410, 'reset works once');
+    assert.equal((await jordan('/api/register/state')).status, 401, 'reset signs out old sessions');
+    ok(await client()('/api/auth/login', { method: 'POST', body: { username: 'jordan@example.com', password: 'jordan-new-pass-1' } }), 'login with new password');
+    ok(await anon('/api/auth/forgot', { method: 'POST', body: { email: 'nobody@example.com' } }), 'forgot answers the same for unknown emails');
+    console.log('ok  password reset links');
+
+    // There must always be an owner
+    const oliviaRow = devTeam.users.find((u) => u.username === 'olivia');
+    assert.equal((await owner(`/api/admin/users/${oliviaRow.id}`, { method: 'PATCH', body: { role: 'developer' } })).status, 409, 'last owner cannot step down');
+    ok(await owner('/api/admin/users', { method: 'POST', body: person('owner', 'Client', 'Owner', 'client', 'client-owner-pass-1') }), 'second owner');
+    ok(await owner(`/api/admin/users/${oliviaRow.id}`, { method: 'PATCH', body: { role: 'developer' } }), 'step down to developer once there is another owner');
+    console.log('ok  always at least one owner; handover to developer');
   }
 
   // Stripe webhook (only when the server has Stripe keys)

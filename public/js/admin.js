@@ -1,22 +1,10 @@
 (function () {
-  const { $, el, api, money, toast, poll, dateTime } = PP;
+  const { $, el, api, money, toast, poll, dateTime, activityLine } = PP;
   let me = null;
-  let data = null;
+  let can = {};
   let formDirty = false;
   let started = false;
-
-  const LABELS = {
-    gift: 'gifted to the pool',
-    sale: 'sold',
-    redeem: 'free patty given',
-    pickup: 'online order picked up',
-    adjust: 'pool corrected',
-    refund: 'refunded',
-    note: 'note',
-    settings: 'settings changed',
-    account: 'accounts',
-    signin: 'signed in',
-  };
+  let inviteDays = 3;
 
   // ---------------------------------------------------------------- tabs
   for (const b of document.querySelectorAll('#tabs button')) {
@@ -25,12 +13,20 @@
   function showTab(name) {
     for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
     for (const p of document.querySelectorAll('[data-panel]')) p.classList.toggle('hidden', p.dataset.panel !== name);
-    if (name === 'team') loadUsers();
+    if (name === 'team') loadTeam().catch((err) => toast(err.message, 'bad'));
+    if (name === 'system') loadSystem().catch((err) => toast(err.message, 'bad'));
+    if (name === 'account') fillProfile();
+  }
+  // Hide what this role can't use (the server checks again on every call).
+  function applyAbilities() {
+    for (const node of document.querySelectorAll('[data-can]')) node.classList.toggle('hidden', !can[node.dataset.can]);
   }
 
-  // ---------------------------------------------------------------- render
+  // ---------------------------------------------------------------- today
   function render(d) {
-    data = d;
+    me = { ...me, ...d.me };
+    can = d.can;
+    applyAbilities();
     const cur = d.currency;
     $('#tAvail').textContent = d.pool.available;
     $('#tHeld').textContent = d.pool.held;
@@ -40,32 +36,13 @@
     $('#tRaised').textContent = money(d.today.raisedCents, cur);
 
     const hints = [];
-    if (!d.payments.mode) hints.push('online orders need STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in cPanel (see docs/DEPLOY-CPANEL.md).');
-    else if (!d.settings.onlinePayments) hints.push('stripe is connected. turn on online orders in settings when you are ready.');
-    if (d.payments.mode === 'test') hints.push('stripe is in test mode: no real money is taken.');
-    // Private/loopback addresses mean the server can't see real visitors.
-    const localIp = /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd])/i.test(d.yourIp);
-    hints.push(
-      localIp
-        ? `the server sees your address as ${d.yourIp}, so rate limits would treat everyone as one visitor. check TRUST_PROXY (docs/DEPLOY-CPANEL.md).`
-        : `the server sees your address as ${d.yourIp}. if that's your public ip, visitor limits work.`,
-    );
-    $('#setupHints').replaceChildren(el('h3', { text: 'setup' }), ...hints.map((h) => el('p', { class: 'small', text: h })));
+    if (!d.me.email) hints.push('add your email under account, so you can get password reset links.');
+    if (d.paymentsReady && !d.settings.onlinePayments) hints.push('stripe is connected. turn on online orders in settings when you are ready.');
+    if (!d.paymentsReady && can.system) hints.push('online orders need stripe keys. see the system tab.');
+    $('#hints').classList.toggle('hidden', !hints.length);
+    $('#hints').replaceChildren(el('h3', { text: 'to do' }), ...hints.map((h) => el('p', { class: 'small', text: h })));
 
-    $('#activity').replaceChildren(
-      ...d.activity.map((a) =>
-        el(
-          'li',
-          {},
-          el(
-            'span',
-            {},
-            `${LABELS[a.type] || a.type}${a.code ? ` · ${a.code}` : ''}${a.patties_delta ? ` (${a.patties_delta > 0 ? '+' : ''}${a.patties_delta})` : ''}${a.cents ? ` · ${money(a.cents, cur)}` : ''}${a.actor ? ` · ${a.actor}` : ''}${a.note && !['signin'].includes(a.type) ? ` · ${a.note}` : ''}`,
-          ),
-          el('span', { class: 'muted', text: dateTime(a.at) }),
-        ),
-      ),
-    );
+    $('#activity').replaceChildren(...d.activity.map((a) => el('li', {}, el('span', { text: activityLine(a, cur) }), el('span', { class: 'muted', text: dateTime(a.at) }))));
 
     $('#orders').replaceChildren(
       ...d.orders.map((o) =>
@@ -82,11 +59,6 @@
         ),
       ),
     );
-
-    $('#payInfo').textContent = d.payments.mode
-      ? `stripe: ${d.payments.mode} mode. webhook address: ${d.payments.webhookUrl}${d.payments.webhookConfigured ? '' : ' (STRIPE_WEBHOOK_SECRET is missing)'}`
-      : 'stripe is not connected yet.';
-
     if (!formDirty) fillSettings(d.settings);
   }
 
@@ -152,64 +124,172 @@
   });
 
   // ---------------------------------------------------------------- team
-  async function loadUsers() {
-    if (me?.role !== 'owner') return;
-    const { users } = await api('/api/admin/users');
+  const ROLE_ORDER = ['owner', 'developer', 'admin', 'cashier'];
+  const nameOf = (u) => [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username;
+
+  // A link the owner sends by hand when email isn't set up.
+  function showLink(link, rule) {
+    if (!link) {
+      $('#linkBox').classList.add('hidden');
+      return;
+    }
+    $('#linkValue').value = link;
+    $('#linkRule').textContent = rule;
+    $('#linkBox').classList.remove('hidden');
+  }
+  $('#linkCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('#linkValue').value);
+      toast('link copied.', 'good');
+    } catch {
+      $('#linkValue').select();
+    }
+  });
+
+  const smallBtn = (text, onclick) => el('button', { class: 'btn small', type: 'button', text, onclick });
+
+  async function loadTeam() {
+    const t = await api('/api/admin/team');
+    inviteDays = t.inviteDays;
+    for (const n of document.querySelectorAll('[data-invite-days]')) n.textContent = inviteDays;
+
     $('#users').replaceChildren(
-      ...users.map((u) => {
+      ...t.users.map((u) => {
         const actions = el('span', { class: 'row' });
-        if (u.role !== 'owner') {
+        if (can.teamManage && !u.you) {
+          const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...ROLE_ORDER.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
+          sel.addEventListener('change', async () => {
+            if (!confirm(`Make ${nameOf(u)} ${/^[aeiou]/.test(sel.value) ? 'an' : 'a'} ${sel.value}? They'll be signed out and sign in again with the new access.`)) {
+              sel.value = u.role;
+              return;
+            }
+            try {
+              await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { role: sel.value } });
+              toast('role changed.', 'good');
+            } catch (err) {
+              toast(err.message, 'bad');
+            }
+            loadTeam();
+          });
+          actions.append(sel);
+        }
+        if (can.resetLinks && u.active && !u.you) {
           actions.append(
-            el('button', {
-              class: 'btn small',
-              type: 'button',
-              text: 'new password',
-              onclick: async () => {
-                const pw = prompt(`New password for ${u.username} (10+ characters):`);
-                if (!pw) return;
-                try {
-                  await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { password: pw } });
-                  toast('password changed. they were signed out.', 'good');
-                } catch (err) {
-                  toast(err.message, 'bad');
-                }
-              },
-            }),
-            el('button', {
-              class: 'btn small',
-              type: 'button',
-              text: u.active ? 'pause' : 'turn back on',
-              onclick: async () => {
-                try {
-                  await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } });
-                  loadUsers();
-                } catch (err) {
-                  toast(err.message, 'bad');
-                }
-              },
+            smallBtn('send reset link', async () => {
+              try {
+                const r = await api(`/api/admin/users/${u.id}/reset-link`, { method: 'POST' });
+                if (r.emailed) toast(`reset link emailed to ${u.email}.`, 'good');
+                else showLink(r.link, 'it works once and expires in 2 hours.');
+              } catch (err) {
+                toast(err.message, 'bad');
+              }
             }),
           );
         }
+        if (can.teamManage && !u.you) {
+          actions.append(
+            smallBtn(u.active ? 'pause' : 'turn back on', async () => {
+              if (u.active && !confirm(`Pause ${nameOf(u)}? They're signed out and can't sign in until you turn them back on.`)) return;
+              try {
+                await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } });
+              } catch (err) {
+                toast(err.message, 'bad');
+              }
+              loadTeam();
+            }),
+          );
+        }
+        const details = [u.email || 'no email yet', `username: ${u.username}`];
+        if (u.mustChangePassword) details.push('starting password not changed yet');
         return el(
           'li',
           { class: 'wrap-actions' },
-          el('span', {}, el('b', { text: u.name }), ` · ${u.username} · ${u.role}${u.you ? ' (you)' : ''}${u.active ? '' : ' · paused'}`),
+          el(
+            'span',
+            {},
+            el('b', { text: nameOf(u) }),
+            ` · ${u.role}${u.you ? ' (you)' : ''}${u.active ? '' : ' · paused'}`,
+            el('span', { class: 'small muted block', text: details.join(' · ') }),
+          ),
+          actions,
+        );
+      }),
+    );
+
+    $('#invitesCard').classList.toggle('hidden', !t.invites.length);
+    $('#invites').replaceChildren(
+      ...t.invites.map((i) => {
+        const actions = el('span', { class: 'row' });
+        if (can.teamManage) {
+          actions.append(
+            smallBtn(i.expired ? 'send again' : 'resend', async () => {
+              try {
+                const r = await api(`/api/admin/invites/${i.id}/resend`, { method: 'POST' });
+                if (r.emailed) toast(`new invite emailed to ${i.email}.`, 'good');
+                else showLink(r.link, `it works once and expires in ${inviteDays} days.`);
+              } catch (err) {
+                toast(err.message, 'bad');
+              }
+              loadTeam();
+            }),
+            smallBtn(i.expired ? 'remove' : 'cancel', async () => {
+              try {
+                await api(`/api/admin/invites/${i.id}/cancel`, { method: 'POST' });
+              } catch (err) {
+                toast(err.message, 'bad');
+              }
+              loadTeam();
+            }),
+          );
+        }
+        const when = i.expired ? `expired ${dateTime(i.expiresAt)}` : `sent ${dateTime(i.sentAt)} · expires ${dateTime(i.expiresAt)}`;
+        return el(
+          'li',
+          { class: 'wrap-actions' },
+          el('span', {}, el('b', { text: i.email }), ` · ${i.role}`, el('span', { class: `small block ${i.expired ? 'warn' : 'muted'}`, text: when })),
           actions,
         );
       }),
     );
   }
 
-  $('#userForm').addEventListener('submit', async (e) => {
+  // Add someone: switch between "set it up now" and "email an invite".
+  function updateAddForm() {
+    const invite = $('#addForm').how.value === 'invite';
+    $('#createFields').classList.toggle('hidden', invite);
+    $('#inviteRules').classList.toggle('hidden', !invite);
+    $('#addGo').textContent = invite ? 'send invite' : 'create account';
+  }
+  for (const r of document.querySelectorAll('#addForm input[name="how"]')) r.addEventListener('change', updateAddForm);
+
+  $('#addForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const f = $('#addForm');
+    const role = f.role.value;
+    const emailValue = $('#nEmail').value.trim();
+    showLink(null);
     try {
-      await api('/api/admin/users', {
-        method: 'POST',
-        body: { role: $('#uRole').value, name: $('#uName').value, username: $('#uUser').value, password: $('#uPass').value },
-      });
-      toast('account added.', 'good');
-      for (const id of ['#uName', '#uUser', '#uPass']) $(id).value = '';
-      loadUsers();
+      if (f.how.value === 'invite') {
+        const r = await api('/api/admin/invites', { method: 'POST', body: { email: emailValue, role } });
+        if (r.emailed) toast(`invite emailed to ${emailValue}.`, 'good');
+        else showLink(r.link, `it works once and expires in ${inviteDays} days.`);
+      } else {
+        await api('/api/admin/users', {
+          method: 'POST',
+          body: {
+            role,
+            email: emailValue,
+            firstName: $('#nFirst').value,
+            lastName: $('#nLast').value,
+            username: $('#nUser').value,
+            password: $('#nPass').value,
+            mustChangePassword: $('#nMustChange').checked,
+          },
+        });
+        toast('account created. tell them their username and starting password.', 'good');
+      }
+      for (const id of ['#nEmail', '#nFirst', '#nLast', '#nUser', '#nPass']) $(id).value = '';
+      loadTeam();
     } catch (err) {
       toast(err.message, 'bad');
     }
@@ -221,7 +301,61 @@
     location.reload();
   });
 
+  // ---------------------------------------------------------------- system
+  async function loadSystem() {
+    const s = await api('/api/admin/system');
+    const p = s.payments;
+    const facts = [
+      ['app version', `${s.app.version} · node ${s.app.node} · ${s.app.env}`],
+      ['running for', `${s.app.uptimeMinutes} minutes`],
+      ['stripe', p.mode ? `${p.mode} mode` : 'not connected (add STRIPE_SECRET_KEY)'],
+      ['stripe webhook', p.webhookConfigured ? p.webhookUrl : 'STRIPE_WEBHOOK_SECRET is missing'],
+      ['last webhook received', p.lastWebhook ? `${p.lastWebhook.type} · ${dateTime(p.lastWebhook.received_at)}` : 'none yet'],
+      ['last online order', p.lastOnlineOrderAt ? dateTime(p.lastOnlineOrderAt) : 'none yet'],
+      ['your address, as the server sees it', `${s.visitor.yourIp}${s.visitor.looksLocal ? ' (problem: check TRUST_PROXY)' : ' (good)'}`],
+    ];
+    $('#sysFacts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+    $('#sysEmail').textContent = s.email.configured
+      ? `sending from ${s.email.from} through ${s.email.host}.`
+      : 'not set up. invites and reset links show a link to copy instead. add SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_FROM in cPanel.';
+    $('#sysErrors').replaceChildren(
+      ...(s.errors.length
+        ? s.errors.map((e) => el('li', {}, el('span', { text: `${e.method || ''} ${e.path || ''} · ${e.message}` }), el('span', { class: 'muted', text: dateTime(e.at) })))
+        : [el('li', { class: 'muted', text: 'none. all quiet.' })]),
+    );
+  }
+
+  $('#testEmail').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/admin/system/test-email', { method: 'POST' });
+      toast(`test email sent to ${r.to}.`, 'good');
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    loadSystem().catch(() => {});
+  });
+
   // ---------------------------------------------------------------- account
+  function fillProfile() {
+    $('#pFirst').value = me.firstName || '';
+    $('#pLast').value = me.lastName || '';
+    $('#pEmail').value = me.email || '';
+    $('#pUser').value = me.username || '';
+  }
+
+  $('#profileForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/auth/profile', { method: 'PATCH', body: { firstName: $('#pFirst').value, lastName: $('#pLast').value, email: $('#pEmail').value } });
+      me = (await api('/api/auth/me')).user;
+      $('#who').textContent = `${me.name} · ${me.role}`;
+      toast('details saved.', 'good');
+      refresh().catch(() => {});
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  });
+
   $('#pwForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -243,8 +377,9 @@
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
+      const r = await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
       $('#password').value = '';
+      if (r.mustChangePassword) return location.assign('/new-password?next=/admin');
       boot();
     } catch (err) {
       toast(err.message, 'bad');
@@ -256,12 +391,12 @@
     me = user;
     $('#login').classList.toggle('hidden', Boolean(user));
     if (!user) return;
+    if (user.mustChangePassword) return location.assign('/new-password?next=/admin');
     if (user.role === 'cashier') {
       $('#noAccess').classList.remove('hidden');
       return;
     }
     $('#who').textContent = `${user.name} · ${user.role}`;
-    for (const b of document.querySelectorAll('[data-owner]')) b.classList.toggle('hidden', user.role !== 'owner');
     $('#dash').classList.remove('hidden');
     if (started) return;
     started = true;

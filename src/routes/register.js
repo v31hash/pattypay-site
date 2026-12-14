@@ -5,10 +5,11 @@ const config = require('../config');
 const { getSettings } = require('../lib/settings');
 const { HttpError, rateLimit, int } = require('../lib/util');
 const { requireRole } = require('../lib/sessions');
+const { PERMS } = require('../services/accounts');
 const pool = require('../services/pool');
 
 const router = express.Router();
-router.use(requireRole('owner', 'admin', 'cashier'));
+router.use(requireRole(...PERMS.register));
 const perUser = (req) => `u${req.user.id}`;
 
 router.get('/state', async (req, res) => {
@@ -21,7 +22,7 @@ router.get('/state', async (req, res) => {
   ]);
   res.set('Cache-Control', 'no-store');
   res.json({
-    user: { name: req.user.name, role: req.user.role },
+    user: { name: req.user.name, role: req.user.role, dashboard: PERMS.dashboard.includes(req.user.role) },
     pool: numbers,
     today,
     vouchers,

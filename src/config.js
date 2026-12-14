@@ -68,5 +68,16 @@ module.exports = {
   timezone: env.TIMEZONE || 'America/Toronto',
   trustProxy: trustProxy(env.TRUST_PROXY),
   setupToken: env.SETUP_TOKEN || '',
+  // Outgoing email (invites, password resets). Use a mailbox made in
+  // cPanel -> Email Accounts. Without SMTP_HOST, nothing is emailed and
+  // the dashboard shows the link to copy and send yourself.
+  smtp: {
+    host: env.SMTP_HOST || '',
+    port: Number(env.SMTP_PORT) || 465,
+    user: env.SMTP_USER || '',
+    password: env.SMTP_PASSWORD || '',
+  },
+  mailFrom: env.MAIL_FROM || env.SMTP_USER || '',
+  appVersion: require('../package.json').version,
   allowDemoPayments,
 };

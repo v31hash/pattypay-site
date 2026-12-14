@@ -19,7 +19,7 @@ cPanel → **Setup Node.js App** → **Create Application**:
 
 | Field | Value |
 | --- | --- |
-| Node.js version | 22 if offered, otherwise 20 or 18 |
+| Node.js version | 24 or 22 (20 at the oldest) |
 | Application mode | Production |
 | Application root | `pattypay` (a folder in your home directory, **not** inside `public_html`) |
 | Application URL | `pattypay.example.com` |
@@ -76,17 +76,17 @@ AutoSSL issues the certificate.
 ## 5. Create the owner account
 
 1. Open `https://pattypay.example.com/setup`.
-2. Enter the `SETUP_TOKEN` value, the owner's name, a username and a password.
+2. Enter the `SETUP_TOKEN` value, the owner's first and last name, email, a username and a password.
 3. Remove `SETUP_TOKEN` from the environment variables and restart.
 
 No browser access to set up? In cPanel → **Terminal**, copy the "Enter to the
 virtual environment" command from the Node.js App page, then run:
 
 ```bash
-node scripts/create-user.js --role owner --username sam --name "Sam"
+node scripts/create-user.js --role owner --username sam --first Sam --last Lee --email sam@example.com
 ```
 
-The owner then adds the Admin and Cashier accounts under **Dashboard → Team**.
+The owner then adds everyone else under **Dashboard → Team**.
 
 ## 6. Check what the server sees
 
@@ -98,7 +98,28 @@ Sign in at `/admin`. The **Today** tab shows **setup** notes:
   behind Cloudflare's proxy, the address you see should be your own public IP.
 - When it shows your public IP, you're set.
 
-## 7. Connect Stripe
+## 7. Set up email (invites and password resets)
+
+1. cPanel → **Email Accounts** → **Create**: `no-reply@pattypay.ca` with a generated
+   password. Save the password.
+2. Click **Connect Devices** next to it and note the **outgoing server** and its
+   **SMTP port** (usually 465).
+3. In **Setup Node.js App**, add:
+
+| Name | Example value |
+| --- | --- |
+| `SMTP_HOST` | the outgoing server, e.g. `mail.pattypay.ca` |
+| `SMTP_PORT` | `465` |
+| `SMTP_USER` | `no-reply@pattypay.ca` |
+| `SMTP_PASSWORD` | that mailbox's password |
+| `MAIL_FROM` | `no-reply@pattypay.ca` |
+
+4. Restart, then **Dashboard → System → send me a test email**.
+
+Until this is done, invites and reset links still work: the dashboard shows the link
+to copy and send yourself.
+
+## 8. Connect Stripe
 
 1. Stripe → **Developers → API keys** → create a **restricted key** with
    **Checkout Sessions: Write**. Add it as `STRIPE_SECRET_KEY`.
@@ -121,7 +142,9 @@ live keys and a live webhook when the client is ready.
 | Change the price | Dashboard → Settings |
 | Refund someone | Stripe dashboard. The pool adjusts by itself. |
 | Fix a miscount | Dashboard → Pool |
-| New cashier, reset a password, pause an account | Dashboard → Team (owner) |
+| Add someone (set up now or email invite), change a role, pause an account | Dashboard → Team (owner) |
+| Someone forgot their password | They use "forgot your password?", or owner/developer → Team → send reset link |
+| Check Stripe, email and errors | Dashboard → System (owner/developer) |
 | Lost the register tablet | Dashboard → Team → Sign everyone out |
 | See errors | cPanel → Setup Node.js App → your app → set a **Passenger log file** and read it in File Manager |
 

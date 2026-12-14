@@ -1,22 +1,37 @@
-// Dashboard for the owner and the admin. Managing accounts and signing
-// everyone out is for the owner only.
+// Dashboard API for the owner, developer and admin.
+//   Everyone here: overview, settings, pool corrections.
+//   Owner + developer: see the team, send password reset links, sign
+//     everyone out, the system tab.
+//   Owner only: add people, invites, change roles, pause or unpause.
+const os = require('node:os');
 const express = require('express');
 const config = require('../config');
 const { query } = require('../db');
 const { getSettings, updateSettings } = require('../lib/settings');
-const { HttpError, hashPassword, clientIp, int } = require('../lib/util');
+const { HttpError, clientIp, int } = require('../lib/util');
 const { requireRole, signOutUser, signOutEveryone } = require('../lib/sessions');
-const { checkNewPassword, cleanUsername } = require('./auth');
+const accounts = require('../services/accounts');
+const email = require('../services/email');
 const pool = require('../services/pool');
 const { paymentMode } = require('../services/stripe');
 
+const { PERMS, FULL_NAME_SQL } = accounts;
 const router = express.Router();
-router.use(requireRole('owner', 'admin'));
+router.use(requireRole(...PERMS.dashboard));
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
-const ownerOnly = requireRole('owner');
+const teamView = requireRole(...PERMS.teamView);
+const teamManage = requireRole(...PERMS.teamManage);
+const resetLinks = requireRole(...PERMS.resetLinks);
+const signOutAll = requireRole(...PERMS.signOutAll);
+const system = requireRole(...PERMS.system);
+
+const log = (actorId, note) => query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, ?)", [actorId, String(note).slice(0, 250)]);
+
+// What this signed-in person may do, so the page shows the right tabs.
+const abilities = (role) => Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(role)]));
 
 router.get('/overview', async (req, res) => {
   const [settings, numbers, today, orders, activity] = await Promise.all([
@@ -24,27 +39,22 @@ router.get('/overview', async (req, res) => {
     pool.poolNumbers(),
     pool.todayStats(),
     query(
-      `SELECT o.id, o.channel, o.status, o.self_qty, o.gift_qty, o.amount_cents, o.created_at, o.paid_at, u.name AS recorded_by
+      `SELECT o.id, o.channel, o.status, o.self_qty, o.gift_qty, o.amount_cents, o.created_at, o.paid_at, ${FULL_NAME_SQL('u')} AS recorded_by
          FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
         WHERE o.status IN ('paid', 'refunded') ORDER BY COALESCE(o.paid_at, o.created_at) DESC LIMIT 50`,
     ),
     pool.recentActivity(50),
   ]);
   res.json({
+    me: { name: req.user.name, role: req.user.role, email: req.user.email },
+    can: abilities(req.user.role),
     settings,
     pool: numbers,
     today,
     orders,
     activity,
     currency: config.currency,
-    payments: {
-      mode: paymentMode(),
-      webhookConfigured: Boolean(config.stripeWebhookSecret),
-      webhookUrl: `${config.publicOrigin}/api/stripe/webhook`,
-    },
-    // Lets you check the server sees visitors' real addresses (rate limits
-    // depend on it). It should be your own public IP, not 127.0.0.1.
-    yourIp: clientIp(req),
+    paymentsReady: Boolean(paymentMode()),
   });
 });
 
@@ -66,63 +76,151 @@ router.post('/adjust', async (req, res) => {
   res.json(await pool.adjust({ patties, note, actorId: req.user.id }));
 });
 
-// ---------------------------------------------------------------- accounts (owner)
+// ---------------------------------------------------------------- team (view)
 
-router.get('/users', ownerOnly, async (req, res) => {
-  const users = await query('SELECT id, role, name, username, active, last_login_at, created_at FROM users ORDER BY active DESC, role, name');
-  res.json({ users: users.map((u) => ({ ...u, you: u.id === req.user.id })) });
+router.get('/team', teamView, async (req, res) => {
+  const [users, invites] = await Promise.all([
+    query(
+      `SELECT id, role, first_name, last_name, username, email, active, must_change_password, last_login_at, created_at
+         FROM users ORDER BY active DESC, FIELD(role, 'owner', 'developer', 'admin', 'cashier'), first_name, last_name`,
+    ),
+    accounts.listInvites(),
+  ]);
+  res.json({
+    users: users.map((u) => ({
+      id: u.id,
+      role: u.role,
+      firstName: u.first_name,
+      lastName: u.last_name,
+      username: u.username,
+      email: u.email,
+      active: Boolean(u.active),
+      mustChangePassword: Boolean(u.must_change_password),
+      lastLoginAt: u.last_login_at,
+      you: u.id === req.user.id,
+    })),
+    invites: invites.map((i) => ({ id: i.id, email: i.email, role: i.role, sentAt: i.sent_at, expiresAt: i.expires_at, expired: Boolean(i.expired), invitedBy: i.invited_by })),
+    emailReady: email.configured(),
+    inviteDays: accounts.INVITE_DAYS,
+  });
 });
 
-router.post('/users', ownerOnly, async (req, res) => {
-  const role = String(req.body?.role || '');
-  if (!['admin', 'cashier'].includes(role)) throw new HttpError(400, 'Role must be admin or cashier.');
-  const name = String(req.body?.name || '').trim();
-  const username = cleanUsername(req.body?.username);
-  if (!name || name.length > 60) throw new HttpError(400, 'Enter a name.');
-  if (!/^[a-z0-9._-]{3,60}$/.test(username)) throw new HttpError(400, 'Usernames are 3 to 60 letters, numbers, dots, dashes or underscores.');
-  checkNewPassword(req.body?.password);
-  try {
-    const r = await query('INSERT INTO users (role, name, username, password_hash) VALUES (?, ?, ?, ?)', [role, name, username, hashPassword(req.body.password)]);
-    await query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, ?)", [req.user.id, `added ${role} ${username}`]);
-    res.json({ ok: true, id: r.insertId });
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'That username is taken.');
-    throw err;
-  }
+// ---------------------------------------------------------------- team (owner)
+
+// Set the account up now: the owner chooses everything.
+router.post('/users', teamManage, async (req, res) => {
+  const b = req.body || {};
+  if (!b.email) throw new HttpError(400, 'Enter their email address.');
+  const id = await accounts.createUser({
+    role: b.role,
+    firstName: b.firstName,
+    lastName: b.lastName,
+    email: b.email,
+    username: b.username,
+    password: b.password,
+    mustChange: b.mustChangePassword !== false,
+  });
+  await log(req.user.id, `added ${b.role} ${String(b.username).toLowerCase()}`);
+  res.json({ ok: true, id });
 });
 
-router.patch('/users/:id', ownerOnly, async (req, res) => {
+// Email an invite: they choose their own name, username and password.
+router.post('/invites', teamManage, async (req, res) => {
+  const r = await accounts.createInvite({ email: req.body?.email, role: req.body?.role, invitedBy: req.user });
+  await log(req.user.id, `invited ${req.body.role} ${String(req.body.email).toLowerCase()}`);
+  // When email isn't set up, the owner gets the link to send themselves.
+  res.json({ ok: true, emailed: r.sent, link: r.sent ? undefined : r.link });
+});
+
+router.post('/invites/:id/resend', teamManage, async (req, res) => {
+  const r = await accounts.resendInvite(Number(req.params.id), req.user);
+  res.json({ ok: true, emailed: r.sent, link: r.sent ? undefined : r.link });
+});
+
+router.post('/invites/:id/cancel', teamManage, async (req, res) => {
+  await accounts.cancelInvite(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// Change role, pause or unpause.
+router.patch('/users/:id', teamManage, async (req, res) => {
   const id = Number(req.params.id);
-  const [u] = await query('SELECT id, role, username FROM users WHERE id = ?', [id]);
+  const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ?', [id]);
   if (!u) throw new HttpError(404, 'No such account.');
-  if (u.role === 'owner') throw new HttpError(400, 'Change your own password from the Account tab.');
-  const { name, password, active } = req.body || {};
-  if (name !== undefined) {
-    const n = String(name).trim();
-    if (!n || n.length > 60) throw new HttpError(400, 'Enter a name.');
-    await query('UPDATE users SET name = ? WHERE id = ?', [n, id]);
-  }
-  if (password !== undefined) {
-    checkNewPassword(password);
-    await query('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [hashPassword(password), id]);
+  const { role, active } = req.body || {};
+
+  if (role !== undefined && role !== u.role) {
+    accounts.cleanRole(role);
+    if (u.role === 'owner') await accounts.assertNotLastOwner(id);
+    await query('UPDATE users SET role = ? WHERE id = ?', [role, id]);
+    await signOutUser(id); // they sign in again with the new access
+    await log(req.user.id, `changed ${u.username} from ${u.role} to ${role}`);
   }
   if (active !== undefined) {
     if (typeof active !== 'boolean') throw new HttpError(400, 'active must be true or false.');
+    if (id === req.user.id && !active) throw new HttpError(400, "You can't pause your own account.");
+    if (!active) await accounts.assertNotLastOwner(id);
     await query('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
+    if (!active) await signOutUser(id);
+    await log(req.user.id, `${active ? 'turned back on' : 'paused'} ${u.username}`);
   }
-  if (password !== undefined || active === false) await signOutUser(id);
-  await query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, ?)", [
-    req.user.id,
-    `updated ${u.username}${password !== undefined ? ', new password' : ''}${active === false ? ', paused' : active === true ? ', active' : ''}`,
-  ]);
   res.json({ ok: true });
 });
 
+// ---------------------------------------------------------------- team (owner + developer)
+
+router.post('/users/:id/reset-link', resetLinks, async (req, res) => {
+  const [u] = await query('SELECT id, username, email, first_name, active FROM users WHERE id = ?', [Number(req.params.id)]);
+  if (!u || !u.active) throw new HttpError(404, 'No active account with that id.');
+  const r = await accounts.sendResetLink(u);
+  await log(req.user.id, `sent a password reset link to ${u.username}`);
+  res.json({ ok: true, emailed: r.sent, link: r.sent ? undefined : r.link });
+});
+
 // Lost tablet or phone: sign every account out everywhere.
-router.post('/signout-everyone', ownerOnly, async (req, res) => {
+router.post('/signout-everyone', signOutAll, async (req, res) => {
   await signOutEveryone();
-  await query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, 'signed everyone out')", [req.user.id]);
+  await log(req.user.id, 'signed everyone out');
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- system (owner + developer)
+
+router.get('/system', system, async (req, res) => {
+  const [[lastWebhook], [lastPaid], errors] = await Promise.all([
+    query('SELECT type, received_at FROM stripe_events ORDER BY received_at DESC LIMIT 1'),
+    query("SELECT MAX(paid_at) AS at FROM orders WHERE channel = 'online' AND status IN ('paid', 'refunded')"),
+    query('SELECT at, method, path, message FROM error_log ORDER BY id DESC LIMIT 20'),
+  ]);
+  const ip = clientIp(req);
+  res.json({
+    app: { version: config.appVersion, node: process.version, env: config.env, uptimeMinutes: Math.round(process.uptime() / 60), host: os.hostname() },
+    payments: {
+      mode: paymentMode(),
+      webhookConfigured: Boolean(config.stripeWebhookSecret),
+      webhookUrl: `${config.publicOrigin}/api/stripe/webhook`,
+      lastWebhook: lastWebhook || null,
+      lastOnlineOrderAt: lastPaid?.at || null,
+    },
+    email: { configured: email.configured(), from: config.mailFrom || null, host: config.smtp.host || null },
+    visitor: { yourIp: ip, looksLocal: /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd])/i.test(ip), trustProxy: String(config.trustProxy) },
+    errors,
+  });
+});
+
+router.post('/system/test-email', system, async (req, res) => {
+  if (!req.user.email) throw new HttpError(400, 'Add your own email under account first.');
+  const r = await email.send({
+    to: req.user.email,
+    subject: 'Patty Pay test email',
+    heading: 'Email works.',
+    paragraphs: ['This is a test from the Patty Pay system tab. Invites and password resets will send the same way.'],
+    button: 'Open the dashboard',
+    link: `${config.publicOrigin}/admin`,
+    footer: [],
+  });
+  if (!r.sent) throw new HttpError(502, r.reason === 'not_configured' ? 'Email is not set up yet (SMTP_HOST, SMTP_USER, SMTP_PASSWORD).' : 'Sending failed. See recent errors below.');
+  res.json({ ok: true, to: req.user.email });
 });
 
 module.exports = router;
