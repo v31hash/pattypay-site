@@ -43,8 +43,14 @@
     if (!d.payments.mode) hints.push('online orders need STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in cPanel (see docs/DEPLOY-CPANEL.md).');
     else if (!d.settings.onlinePayments) hints.push('stripe is connected. turn on online orders in settings when you are ready.');
     if (d.payments.mode === 'test') hints.push('stripe is in test mode: no real money is taken.');
-    if (/^(127\.|::1$|10\.|192\.168\.)/.test(d.yourIp)) hints.push(`the server sees your address as ${d.yourIp}, so rate limits would treat everyone as one visitor. check TRUST_PROXY (docs/DEPLOY-CPANEL.md).`);
-    $('#setupHints').replaceChildren(el('h3', { text: 'setup' }), ...(hints.length ? hints.map((h) => el('p', { class: 'small', text: h })) : [el('p', { class: 'small', text: `all set. the server sees you as ${d.yourIp}.` })]));
+    // Private/loopback addresses mean the server can't see real visitors.
+    const localIp = /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd])/i.test(d.yourIp);
+    hints.push(
+      localIp
+        ? `the server sees your address as ${d.yourIp}, so rate limits would treat everyone as one visitor. check TRUST_PROXY (docs/DEPLOY-CPANEL.md).`
+        : `the server sees your address as ${d.yourIp}. if that's your public ip, visitor limits work.`,
+    );
+    $('#setupHints').replaceChildren(el('h3', { text: 'setup' }), ...hints.map((h) => el('p', { class: 'small', text: h })));
 
     $('#activity').replaceChildren(
       ...d.activity.map((a) =>
