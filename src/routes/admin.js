@@ -142,12 +142,28 @@ router.post('/invites/:id/cancel', teamManage, async (req, res) => {
   res.json({ ok: true });
 });
 
-// Change role, pause or unpause.
+// Edit name or email, change role, pause or unpause.
 router.patch('/users/:id', teamManage, async (req, res) => {
   const id = Number(req.params.id);
   const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ?', [id]);
   if (!u) throw new HttpError(404, 'No such account.');
-  const { role, active } = req.body || {};
+  const { role, active, firstName, lastName, email: newEmail } = req.body || {};
+
+  // Correct a name or add an email (username and password aren't changed here).
+  if (firstName !== undefined || lastName !== undefined || newEmail !== undefined) {
+    const [cur] = await query('SELECT first_name, last_name, email FROM users WHERE id = ?', [id]);
+    const first = firstName !== undefined ? accounts.cleanName(firstName, 'first name') : cur.first_name;
+    const last = lastName !== undefined ? accounts.cleanName(lastName, 'last name') : cur.last_name;
+    const address = newEmail !== undefined ? accounts.cleanEmail(newEmail) : cur.email;
+    await query('UPDATE users SET first_name = ?, last_name = ?, email = ? WHERE id = ?', [first, last, address, id]).catch((err) => {
+      if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Another account already uses that email.');
+      throw err;
+    });
+    // An older reset link might have gone to the old address.
+    if (address !== cur.email) await query('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [id]);
+    const changed = [first !== cur.first_name || last !== cur.last_name ? 'name' : '', address !== cur.email ? 'email' : ''].filter(Boolean);
+    if (changed.length) await log(req.user.id, `updated the ${changed.join(' and ')} of ${u.username}`);
+  }
 
   if (role !== undefined && role !== u.role) {
     accounts.cleanRole(role);

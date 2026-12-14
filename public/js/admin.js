@@ -156,6 +156,38 @@
     $('#users').replaceChildren(
       ...t.users.map((u) => {
         const actions = el('span', { class: 'row' });
+        // Inline edit form for name and email, opened by the "edit" button.
+        const editForm = el('form', { class: 'edit-form hidden' });
+        if (can.teamManage && !u.you) {
+          const field = (label, value, type = 'text') => {
+            const input = el('input', { type, value: value || '', maxlength: type === 'email' ? 190 : 40, required: true });
+            return { input, wrap: el('label', { class: 'field' }, label, input) };
+          };
+          const f1 = field('first name', u.firstName);
+          const f2 = field('last name', u.lastName);
+          const f3 = field('email', u.email, 'email');
+          editForm.append(
+            el('div', { class: 'edit-grid' }, f1.wrap, f2.wrap, f3.wrap),
+            el('p', { class: 'small muted', text: "username and role aren't changed here. a changed email is used for their next password reset link." }),
+            el('div', { class: 'row' }, el('button', { class: 'btn small ink', type: 'submit', text: 'save' }), smallBtn('cancel', () => editForm.classList.add('hidden'))),
+          );
+          editForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+              await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { firstName: f1.input.value, lastName: f2.input.value, email: f3.input.value } });
+              toast('saved.', 'good');
+              loadTeam();
+            } catch (err) {
+              toast(err.message, 'bad');
+            }
+          });
+          actions.append(
+            smallBtn('edit', () => {
+              editForm.classList.toggle('hidden');
+              if (!editForm.classList.contains('hidden')) f1.input.focus();
+            }),
+          );
+        }
         if (can.teamManage && !u.you) {
           const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...ROLE_ORDER.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
           sel.addEventListener('change', async () => {
@@ -208,10 +240,11 @@
             'span',
             {},
             el('b', { text: nameOf(u) }),
-            ` · ${u.role}${u.you ? ' (you)' : ''}${u.active ? '' : ' · paused'}`,
+            ` · ${u.role}${u.you ? ' (you, edit under account)' : ''}${u.active ? '' : ' · paused'}`,
             el('span', { class: 'small muted block', text: details.join(' · ') }),
           ),
           actions,
+          editForm,
         );
       }),
     );

@@ -1491,3 +1491,36 @@ input.locked {
     margin: 0;
   }
 }
+
+/* ------------------------------------------------------------
+   TEAM-EDIT-FORM
+   The inline form that opens under an account in the team tab.
+   ------------------------------------------------------------ */
+.edit-form {
+  flex-basis: 100%;
+  margin-top: 10px;
+  padding: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream);
+}
+
+.edit-form .field + .field {
+  margin-top: 0;
+}
+
+.edit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.edit-form p {
+  margin: 10px 0;
+}
+
+@media (min-width: 720px) {
+  .edit-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

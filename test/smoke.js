@@ -228,6 +228,19 @@ const ok = (r, label) => {
     ok(await owner('/api/admin/users', { method: 'POST', body: person('owner', 'Client', 'Owner', 'client', 'client-owner-pass-1') }), 'second owner');
     ok(await owner(`/api/admin/users/${oliviaRow.id}`, { method: 'PATCH', body: { role: 'developer' } }), 'step down to developer once there is another owner');
     console.log('ok  always at least one owner; handover to developer');
+
+    // Owner corrects a name and adds an email; the developer can't
+    const owner2 = client();
+    ok(await owner2('/api/auth/login', { method: 'POST', body: { username: 'client', password: 'client-owner-pass-1' } }), 'owner 2 login');
+    const samRow = ok(await owner2('/api/admin/team'), 'team').users.find((u) => u.username === 'samnew');
+    ok(await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { firstName: 'Samantha', lastName: 'Newton', email: 'sam.newton@example.com' } }), 'edit');
+    const edited = ok(await owner2('/api/admin/team'), 'team').users.find((u) => u.id === samRow.id);
+    assert.equal(edited.firstName, 'Samantha');
+    assert.equal(edited.email, 'sam.newton@example.com');
+    assert.equal((await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { email: 'jordan@example.com' } })).status, 409, 'email must stay unique');
+    assert.equal((await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { email: 'not-an-email' } })).status, 400);
+    assert.equal((await dev(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { firstName: 'Nope' } })).status, 403, 'developer cannot edit people');
+    console.log('ok  owner edits a name and email');
   }
 
   // Stripe webhook (only when the server has Stripe keys)
