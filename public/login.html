@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Team Sign In · Patty Pay</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css?v=dev">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/login"><img src="/img/patty.svg" alt=""> patty pay · login</a>
+    </header>
+
+    <!-- TEAM-SIGN-IN -->
+    <section class="stack login">
+      <div>
+        <h1>team sign in</h1>
+        <p class="muted">for cashiers, admins, owners and developers. you'll go straight to the right place.</p>
+      </div>
+
+      <p id="backNote" class="notice info hidden"></p>
+      <p id="loginError" class="notice bad hidden" role="alert"></p>
+
+      <form id="loginForm" class="stack" autocomplete="on">
+        <div class="field">
+          <label for="username">username or email</label>
+          <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="password">password</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="btn amber" type="submit">sign in</button>
+      </form>
+
+      <p class="small"><a href="/forgot">forgot your password?</a></p>
+      <p class="small muted">here for a patty? customers don't need an account. <a href="/">go to the order page</a>.</p>
+    </section>
+  </main>
+  <script src="/js/common.js?v=dev"></script>
+  <script src="/js/login.js?v=dev"></script>
+</body>
+</html>

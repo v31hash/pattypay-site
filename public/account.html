@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>My Account · Patty Pay</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css?v=dev">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/account"><img src="/img/patty.svg" alt=""> patty pay · account</a>
+      <span class="row">
+        <span class="small muted" id="who"></span>
+      </span>
+    </header>
+
+    <!-- MY-ACCOUNT -->
+    <section id="account" class="stack hidden">
+      <h1>my account</h1>
+
+      <form id="profileForm" class="card stack">
+        <h3>your details</h3>
+        <p class="small muted">your email is where password reset links go.</p>
+        <div class="settings-grid">
+          <div class="field"><label for="pFirst">first name</label><input id="pFirst" maxlength="40" required></div>
+          <div class="field"><label for="pLast">last name</label><input id="pLast" maxlength="40" required></div>
+          <div class="field"><label for="pEmail">email</label><input id="pEmail" type="email" maxlength="190" required></div>
+          <div class="field"><label for="pUser">username</label><input id="pUser" readonly class="locked"></div>
+        </div>
+        <button class="btn ink" type="submit">save details</button>
+      </form>
+
+      <form id="pwForm" class="card stack">
+        <h3>change your password</h3>
+        <div class="field"><label for="pCur">current password</label><input id="pCur" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="pNew">new password (10+ characters)</label><input id="pNew" type="password" autocomplete="new-password"></div>
+        <button class="btn ink" type="submit">change password</button>
+      </form>
+    </section>
+  </main>
+  <script src="/js/common.js?v=dev"></script>
+  <script src="/js/account.js?v=dev"></script>
+</body>
+</html>

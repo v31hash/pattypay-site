@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
@@ -64,13 +65,23 @@ app.use('/api/register', registerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
+// Pages are sent with the app version stamped on their CSS and JS links
+// ("app.css?v=1.2.0"), so after an update every browser fetches the new
+// files instead of a cached copy.
+const pageCache = new Map();
 const page = (file) => (req, res) => {
+  if (!pageCache.has(file) || !config.isProd) {
+    const html = fs.readFileSync(path.join(publicDir, file), 'utf8').replaceAll('?v=dev', `?v=${config.appVersion}`);
+    pageCache.set(file, html);
+  }
   res.set('Cache-Control', 'no-cache');
-  res.sendFile(path.join(publicDir, file));
+  res.type('html').send(pageCache.get(file));
 };
 app.get('/', page('index.html'));
 app.get('/free', page('free.html'));
 app.get('/thanks', page('thanks.html'));
+app.get('/login', page('login.html'));
+app.get('/account', page('account.html'));
 app.get('/register', page('register.html'));
 app.get('/admin', page('admin.html'));
 app.get('/setup', page('setup.html'));

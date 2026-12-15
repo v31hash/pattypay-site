@@ -17,12 +17,27 @@ const ROLES = ['owner', 'developer', 'admin', 'cashier'];
 const PERMS = {
   register: ['owner', 'developer', 'admin', 'cashier'],
   dashboard: ['owner', 'developer', 'admin'],
-  teamView: ['owner', 'developer'],
+  teamView: ['owner', 'developer', 'admin'], // the team tab
+  teamSeeAll: ['owner', 'developer'], // the owner's full team screen (developer: view only)
   teamManage: ['owner'],
+  deleteUsers: ['owner', 'admin'], // admins: cashiers only
   resetLinks: ['owner', 'developer'],
   signOutAll: ['owner', 'developer'],
   system: ['owner', 'developer'],
 };
+
+// What a role may do, sent to the browser so it shows the right buttons.
+// The server checks again on every call.
+const abilities = (role) => Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(role)]));
+
+// Who may delete whom. Nobody deletes themselves; only an owner deletes
+// an owner or developer or admin; admins delete cashiers only.
+function deleteRule(actor, target) {
+  if (!PERMS.deleteUsers.includes(actor.role)) return 'Only the owner or an admin can delete accounts.';
+  if (actor.id === target.id) return "You can't delete your own account.";
+  if (actor.role === 'admin' && target.role !== 'cashier') return 'Admins can delete cashiers only.';
+  return null;
+}
 
 const INVITE_DAYS = 3;
 const RESET_HOURS = 2;
@@ -83,7 +98,7 @@ async function createUser({ role, firstName, lastName, email: address, username,
 async function assertNotLastOwner(userId, q = query) {
   const [u] = await q('SELECT role, active FROM users WHERE id = ?', [userId]);
   if (!u || u.role !== 'owner' || !u.active) return;
-  const [row] = await q(`SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1 AND id <> ?`, [userId]);
+  const [row] = await q(`SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1 AND deleted_at IS NULL AND id <> ?`, [userId]);
   if (row.n === 0) throw new HttpError(409, 'This is the only owner. Add another owner first.');
 }
 
@@ -240,6 +255,8 @@ const homeFor = (role) => (role === 'cashier' ? '/register' : '/admin');
 module.exports = {
   ROLES,
   PERMS,
+  abilities,
+  deleteRule,
   INVITE_DAYS,
   RESET_HOURS,
   cleanEmail,

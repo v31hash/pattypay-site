@@ -150,6 +150,14 @@ const STEPS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     ],
   },
+  {
+    name: '003_delete_accounts',
+    sql: [
+      // A deleted account keeps its row, so past sales and activity still
+      // show the person's name. It can never sign in again.
+      `ALTER TABLE users ADD COLUMN deleted_at DATETIME NULL AFTER active`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

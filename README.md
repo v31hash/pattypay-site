@@ -29,8 +29,10 @@ If Mike never comes, his code expires and the held patty goes back to the pool.
 | --- | --- |
 | `/` | customers: buy for yourself and/or gift to the pool |
 | `/free` | anyone who needs a patty |
-| `/register` | cashier tablet (any account can sign in) |
-| `/admin` | owner and admin dashboard |
+| `/login` | the one sign-in page for the whole team; sends each person to their page |
+| `/register` | cashier tablet (every role) |
+| `/admin` | dashboard for owner, developer and admin (`/admin#team` opens a tab) |
+| `/account` | your own name, email and password (how cashiers reach theirs) |
 | `/setup` | creates the owner account once, then does nothing |
 | `/join` | finish an account from an email invite |
 | `/forgot`, `/reset` | ask for and use a password reset link |
@@ -44,12 +46,25 @@ If Mike never comes, his code expires and the held patty goes back to the pool.
 | See the pool, orders and activity | ✓ | ✓ | ✓ | ✓ |
 | Settings, price, pool corrections | ✓ | ✓ | ✓ | |
 | System tab: Stripe, webhook, email, visitor IP, recent errors | ✓ | ✓ | | |
-| See the team, send password reset links | ✓ | ✓ | | |
+| Team tab: list of everyone | ✓ | ✓ | ✓ | |
+| The owner's full team screen (developer: view only, owner buttons locked 🔒) | ✓ | ✓ | | |
+| Send password reset links | ✓ | ✓ | | |
 | Sign everyone out (lost tablet) | ✓ | ✓ | | |
-| Add people, invites, change roles, pause or unpause | ✓ | | | |
+| Delete accounts | ✓ anyone | | cashiers only | |
+| Add people, invites, edit names and emails, change roles, pause or unpause | ✓ | | | |
 
-The app always keeps at least one active owner. The developer role is for whoever
-looks after the app: support, not staffing decisions. The owner can pause it.
+The app always keeps at least one active owner, and nobody can delete their own
+account. The developer role is for whoever looks after the app: support, not
+staffing decisions. The owner can pause it.
+
+**Menu.** Every team page has a **menu** (top right) listing only the pages that
+person can use: register, the dashboard tabs, my account, the customer pages and
+sign out. The server checks every page and action anyway; hiding links is tidiness.
+
+**Deleting** signs the person out everywhere and they can never sign in again. Their
+row stays, so past sales and activity keep their name; their email and username are
+freed for reuse. It asks to confirm first and can't be undone. **Pause** is the
+undoable option.
 
 ## Accounts
 
@@ -63,7 +78,7 @@ looks after the app: support, not staffing decisions. The owner can pause it.
   - **Email an invite:** the person gets a link to choose their own name, username
     and password. The link **expires after 3 days** and **works once**. The owner can
     resend (a new link) or cancel it.
-- **Forgotten passwords:** "forgot your password?" on the sign-in pages emails a reset
+- **Forgotten passwords:** "forgot your password?" on `/login` emails a reset
   link (works once, lasts 2 hours). The owner or developer can also send one from Team.
 - Without email set up (`SMTP_*` settings), invites and reset links still work: the
   dashboard shows the link to copy and send by text or WhatsApp.

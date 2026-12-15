@@ -5,17 +5,32 @@
   let formDirty = false;
   let started = false;
   let inviteDays = 3;
+  let menu = null;
+  let account = null;
+  const TABS = ['today', 'orders', 'settings', 'pool', 'team', 'system', 'account'];
 
   // ---------------------------------------------------------------- tabs
+  // The tab is kept in the address (/admin#orders), so the menu, the back
+  // button and bookmarks open the right one.
   for (const b of document.querySelectorAll('#tabs button')) {
-    b.addEventListener('click', () => showTab(b.dataset.tab));
+    b.addEventListener('click', () => {
+      history.replaceState(null, '', `#${b.dataset.tab}`);
+      showTab(b.dataset.tab);
+    });
+  }
+  window.addEventListener('hashchange', () => showTab(tabFromHash()));
+  function tabFromHash() {
+    const name = location.hash.slice(1);
+    const tab = document.querySelector(`#tabs button[data-tab="${TABS.includes(name) ? name : 'today'}"]`);
+    return tab && !tab.classList.contains('hidden') ? tab.dataset.tab : 'today';
   }
   function showTab(name) {
+    if (menu) menu.setCurrent(name);
     for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
     for (const p of document.querySelectorAll('[data-panel]')) p.classList.toggle('hidden', p.dataset.panel !== name);
     if (name === 'team') loadTeam().catch((err) => toast(err.message, 'bad'));
     if (name === 'system') loadSystem().catch((err) => toast(err.message, 'bad'));
-    if (name === 'account') fillProfile();
+    if (name === 'account' && account) account.fill(me);
   }
   // Hide what this role can't use (the server checks again on every call).
   function applyAbilities() {
@@ -147,17 +162,82 @@
   });
 
   const smallBtn = (text, onclick) => el('button', { class: 'btn small', type: 'button', text, onclick });
+  // Owner-only buttons, shown to the developer so they see the owner's screen.
+  const lockedBtn = (text) => el('button', { class: 'btn small locked', type: 'button', disabled: true, title: 'owner only', text: `🔒 ${text}` });
+
+  // "under account" on your own row; nothing to do there.
+  function youNote() {
+    return can.teamManage || can.teamSeeAll ? ' (you, edit under account)' : ' (you)';
+  }
+
+  // The note above the team: what this role can do here.
+  function teamNote() {
+    let text = '';
+    if (can.teamSeeAll && !can.teamManage) {
+      text = 'developer view: you see the same team screen as the owner. buttons marked 🔒 are owner only. you can send reset links.';
+    } else if (!can.teamSeeAll) {
+      text = 'you can delete cashiers here. adding people, editing, roles and pausing stay with the owner.';
+    }
+    $('#teamNote').textContent = text;
+    $('#teamNote').classList.toggle('hidden', !text);
+  }
+
+  // Inline "delete X?" box, opened by the delete button.
+  function deleteBox(u) {
+    const box = el('div', { class: 'delete-confirm hidden', role: 'alertdialog', 'aria-label': `delete ${nameOf(u)}` });
+    box.append(
+      el('b', { class: 'delete-title', text: `delete ${nameOf(u)}?` }),
+      el(
+        'ul',
+        {},
+        el('li', { text: "they're signed out everywhere and can't sign in again." }),
+        el('li', { text: 'their past sales and activity stay, still under their name.' }),
+        el('li', {}, "this can't be undone. ", can.teamManage ? 'to stop them for a while instead, use pause.' : 'to stop them for a while instead, ask the owner to pause them.'),
+      ),
+      el(
+        'div',
+        { class: 'row' },
+        el('button', {
+          class: 'btn small danger-solid',
+          type: 'button',
+          text: 'yes, delete',
+          onclick: async () => {
+            try {
+              await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+              toast(`${nameOf(u)} deleted.`, 'good');
+            } catch (err) {
+              toast(err.message, 'bad');
+            }
+            loadTeam();
+          },
+        }),
+        smallBtn('keep them', () => box.classList.add('hidden')),
+      ),
+    );
+    return box;
+  }
 
   async function loadTeam() {
     const t = await api('/api/admin/team');
     inviteDays = t.inviteDays;
     for (const n of document.querySelectorAll('[data-invite-days]')) n.textContent = inviteDays;
+    // Developer: the owner's screen, with owner-only buttons locked.
+    const viewOnly = can.teamSeeAll && !can.teamManage;
+    teamNote();
+    lockAddForm(viewOnly);
 
     $('#users').replaceChildren(
       ...t.users.map((u) => {
         const actions = el('span', { class: 'row' });
         // Inline edit form for name and email, opened by the "edit" button.
         const editForm = el('form', { class: 'edit-form hidden' });
+        const delBox = u.canDelete ? deleteBox(u) : null;
+        const openOnly = (box) => {
+          const opening = box.classList.contains('hidden');
+          for (const b of [editForm, delBox]) if (b) b.classList.add('hidden');
+          box.classList.toggle('hidden', !opening);
+          return opening;
+        };
         if (can.teamManage && !u.you) {
           const field = (label, value, type = 'text') => {
             const input = el('input', { type, value: value || '', maxlength: type === 'email' ? 190 : 40, required: true });
@@ -183,10 +263,11 @@
           });
           actions.append(
             smallBtn('edit', () => {
-              editForm.classList.toggle('hidden');
-              if (!editForm.classList.contains('hidden')) f1.input.focus();
+              if (openOnly(editForm)) f1.input.focus();
             }),
           );
+        } else if (viewOnly && !u.you) {
+          actions.append(lockedBtn('edit'));
         }
         if (can.teamManage && !u.you) {
           const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...ROLE_ORDER.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
@@ -204,6 +285,8 @@
             loadTeam();
           });
           actions.append(sel);
+        } else if (viewOnly && !u.you) {
+          actions.append(lockedBtn('change role'));
         }
         if (can.resetLinks && u.active && !u.you) {
           actions.append(
@@ -230,9 +313,16 @@
               loadTeam();
             }),
           );
+        } else if (viewOnly && !u.you) {
+          actions.append(lockedBtn('pause'));
+        }
+        if (delBox) {
+          actions.append(el('button', { class: 'btn small danger', type: 'button', text: 'delete', onclick: () => openOnly(delBox) }));
+        } else if (viewOnly && !u.you) {
+          actions.append(lockedBtn('delete'));
         }
         const details = [u.email || 'no email yet', `username: ${u.username}`];
-        if (u.mustChangePassword) details.push('starting password not changed yet');
+        if (u.mustChangePassword && can.teamSeeAll) details.push('starting password not changed yet');
         return el(
           'li',
           { class: 'wrap-actions' },
@@ -240,11 +330,12 @@
             'span',
             {},
             el('b', { text: nameOf(u) }),
-            ` · ${u.role}${u.you ? ' (you, edit under account)' : ''}${u.active ? '' : ' · paused'}`,
+            ` · ${u.role}${u.you ? youNote() : ''}${u.active ? '' : ' · paused'}`,
             el('span', { class: 'small muted block', text: details.join(' · ') }),
           ),
           actions,
           editForm,
+          delBox,
         );
       }),
     );
@@ -274,6 +365,8 @@
               loadTeam();
             }),
           );
+        } else if (viewOnly) {
+          actions.append(lockedBtn(i.expired ? 'send again' : 'resend'), lockedBtn(i.expired ? 'remove' : 'cancel'));
         }
         const when = i.expired ? `expired ${dateTime(i.expiresAt)}` : `sent ${dateTime(i.sentAt)} · expires ${dateTime(i.expiresAt)}`;
         return el(
@@ -287,11 +380,20 @@
   }
 
   // Add someone: switch between "set it up now" and "email an invite".
+  let addLocked = false;
   function updateAddForm() {
     const invite = $('#addForm').how.value === 'invite';
     $('#createFields').classList.toggle('hidden', invite);
     $('#inviteRules').classList.toggle('hidden', !invite);
-    $('#addGo').textContent = invite ? 'send invite' : 'create account';
+    $('#addGo').textContent = `${addLocked ? '🔒 ' : ''}${invite ? 'send invite' : 'create account'}`;
+  }
+  // The developer sees the form (to help the owner) but can't send it.
+  function lockAddForm(locked) {
+    addLocked = locked;
+    $('#addGo').disabled = locked;
+    $('#addGo').title = locked ? 'owner only' : '';
+    $('#addLockedNote').classList.toggle('hidden', !locked);
+    updateAddForm();
   }
   for (const r of document.querySelectorAll('#addForm input[name="how"]')) r.addEventListener('change', updateAddForm);
 
@@ -368,76 +470,30 @@
     loadSystem().catch(() => {});
   });
 
-  // ---------------------------------------------------------------- account
-  function fillProfile() {
-    $('#pFirst').value = me.firstName || '';
-    $('#pLast').value = me.lastName || '';
-    $('#pEmail').value = me.email || '';
-    $('#pUser').value = me.username || '';
-  }
-
-  $('#profileForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('/api/auth/profile', { method: 'PATCH', body: { firstName: $('#pFirst').value, lastName: $('#pLast').value, email: $('#pEmail').value } });
-      me = (await api('/api/auth/me')).user;
-      $('#who').textContent = `${me.name} · ${me.role}`;
-      toast('details saved.', 'good');
-      refresh().catch(() => {});
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  });
-
-  $('#pwForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('/api/auth/password', { method: 'POST', body: { current: $('#pCur').value, next: $('#pNew').value } });
-      $('#pCur').value = '';
-      $('#pNew').value = '';
-      toast('password changed. other devices were signed out.', 'good');
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  });
-
-  $('#logout').addEventListener('click', async () => {
-    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    location.reload();
-  });
-
   // ---------------------------------------------------------------- start
-  $('#loginForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const r = await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
-      $('#password').value = '';
-      if (r.mustChangePassword) return location.assign('/new-password?next=/admin');
-      boot();
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  });
-
   async function boot() {
-    const { user } = await api('/api/auth/me');
+    const user = await PP.signedIn();
+    // Cashiers don't have the dashboard: the register is their page.
+    if (!user.can.dashboard) return location.replace('/register');
     me = user;
-    $('#login').classList.toggle('hidden', Boolean(user));
-    if (!user) return;
-    if (user.mustChangePassword) return location.assign('/new-password?next=/admin');
-    if (user.role === 'cashier') {
-      $('#noAccess').classList.remove('hidden');
-      return;
-    }
+    can = user.can;
+    applyAbilities();
     $('#who').textContent = `${user.name} · ${user.role}`;
+    menu = PP.menu(user, 'today');
+    account = PP.accountForms(user, (fresh) => {
+      me = { ...me, ...fresh };
+      $('#who').textContent = `${fresh.name} · ${fresh.role}`;
+      refresh().catch(() => {});
+    });
     $('#dash').classList.remove('hidden');
+    showTab(tabFromHash());
     if (started) return;
     started = true;
     poll(async () => {
       try {
         await refresh();
       } catch (err) {
-        if (err.status === 401) location.reload();
+        if (err.status === 401) location.replace(`/login?next=${encodeURIComponent('/admin' + location.hash)}`);
         throw err;
       }
     }, 10000);

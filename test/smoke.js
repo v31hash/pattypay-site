@@ -64,7 +64,17 @@ const ok = (r, label) => {
   assert.equal((await cashier('/api/admin/overview')).status, 403, 'cashier blocked from dashboard');
   const admin = client();
   ok(await admin('/api/auth/login', { method: 'POST', body: { username: 'ada', password: 'admin-pass-123' } }), 'admin login');
-  assert.equal((await admin('/api/admin/team')).status, 403, 'admin blocked from the team');
+  const adminTeam = ok(await admin('/api/admin/team'), 'admin sees the team list');
+  assert.deepEqual(adminTeam.invites, [], 'admins do not see invites');
+  assert.equal(adminTeam.users.find((u) => u.username === 'carl').canDelete, true, 'admin can delete a cashier');
+  assert.equal(adminTeam.users.find((u) => u.username === 'olivia').canDelete, false, 'admin cannot delete the owner');
+  assert.equal(ok(await admin('/api/auth/me'), 'me').user.can.deleteUsers, true);
+  assert.equal(ok(await cashier('/api/auth/me'), 'me').user.can.dashboard, false);
+  for (const path of ['/login', '/account', '/register', '/admin']) {
+    const page = await anon(path);
+    assert.equal(page.status, 200, path);
+    assert.ok(!String(page.data).includes('?v=dev'), `${path}: css and js links carry the version`);
+  }
   ok(await admin('/api/admin/overview'), 'admin overview');
   console.log('ok  accounts and roles');
 
@@ -241,6 +251,31 @@ const ok = (r, label) => {
     assert.equal((await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { email: 'not-an-email' } })).status, 400);
     assert.equal((await dev(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { firstName: 'Nope' } })).status, 403, 'developer cannot edit people');
     console.log('ok  owner edits a name and email');
+
+    // Delete: owner anyone but themselves; admin cashiers only; developer never
+    ok(await owner2('/api/admin/users', { method: 'POST', body: person('cashier', 'Del', 'Me', 'delme', 'delete-me-pass-1') }), 'add cashier to delete');
+    ok(await owner2('/api/admin/users', { method: 'POST', body: person('admin', 'Other', 'Admin', 'admin2', 'admin-two-pass-1') }), 'add second admin');
+    const delme = client();
+    ok(await delme('/api/auth/login', { method: 'POST', body: { username: 'delme', password: 'delete-me-pass-1' } }), 'delme login');
+    let team = ok(await owner2('/api/admin/team'), 'team').users;
+    const row = (name) => team.find((u) => u.username === name);
+    const clientRow = row('client');
+    assert.equal((await dev(`/api/admin/users/${row('delme').id}`, { method: 'DELETE' })).status, 403, 'developer cannot delete');
+    assert.equal((await admin(`/api/admin/users/${row('admin2').id}`, { method: 'DELETE' })).status, 403, 'admin cannot delete an admin');
+    assert.equal((await admin(`/api/admin/users/${clientRow.id}`, { method: 'DELETE' })).status, 403, 'admin cannot delete an owner');
+    assert.equal((await owner2(`/api/admin/users/${clientRow.id}`, { method: 'DELETE' })).status, 403, 'nobody deletes themselves');
+    ok(await admin(`/api/admin/users/${row('delme').id}`, { method: 'DELETE' }), 'admin deletes a cashier');
+    assert.equal((await delme('/api/register/state')).status, 401, 'deleted account is signed out');
+    assert.equal((await client()('/api/auth/login', { method: 'POST', body: { username: 'delme', password: 'delete-me-pass-1' } })).status, 401, 'deleted account cannot sign in');
+    assert.equal((await client()('/api/auth/login', { method: 'POST', body: { username: 'delme@example.com', password: 'delete-me-pass-1' } })).status, 401, 'not by email either');
+    team = ok(await owner2('/api/admin/team'), 'team').users;
+    assert.equal(row('delme'), undefined, 'deleted account leaves the team list');
+    assert.equal(ok(await anon('/api/auth/username-available?u=delme'), 'uname').available, true, 'username is free again');
+    ok(await owner2('/api/admin/users', { method: 'POST', body: person('cashier', 'Del', 'Again', 'delme', 'delete-me-pass-2') }), 'email and username can be reused');
+    ok(await owner2(`/api/admin/users/${row('admin2').id}`, { method: 'DELETE' }), 'owner deletes an admin');
+    const acts = ok(await owner2('/api/admin/overview'), 'overview').activity;
+    assert.ok(acts.some((a) => a.type === 'account' && /deleted cashier delme \(Del Me\)/.test(a.note)), 'delete is logged with the name');
+    console.log('ok  delete: owner anyone, admin cashiers, developer never, history kept');
   }
 
   // Stripe webhook (only when the server has Stripe keys)

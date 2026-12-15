@@ -21,7 +21,6 @@
   function render(s) {
     state = s;
     $('#who').textContent = `${s.user.name} · ${s.user.role}`;
-    $('#adminLink').classList.toggle('hidden', !s.user.dashboard);
     $('#available').textContent = s.pool.available;
     $('#heldLine').textContent = `${plural(s.pool.held, 'held', 'held')} by open free codes`;
     $('#closedNote').hidden = s.boothOpen;
@@ -84,25 +83,7 @@
     }
   });
 
-  $('#logout').addEventListener('click', async () => {
-    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    location.reload();
-  });
-
-  $('#loginForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const r = await api('/api/auth/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
-      $('#password').value = '';
-      if (r.mustChangePassword) return location.assign('/new-password?next=/register');
-      start();
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  });
-
   function start() {
-    $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
     if (started) return refresh().catch(() => {});
     started = true;
@@ -110,15 +91,14 @@
       try {
         await refresh();
       } catch (err) {
-        if (err.status === 401) location.reload();
+        if (err.status === 401) location.replace('/login?next=/register');
         throw err;
       }
     }, 4000);
   }
 
-  api('/api/auth/me').then(({ user }) => {
-    if (user && user.mustChangePassword) location.assign('/new-password?next=/register');
-    else if (user) start();
-    else $('#login').classList.remove('hidden');
+  PP.signedIn().then((user) => {
+    PP.menu(user, 'register');
+    start();
   });
 })();

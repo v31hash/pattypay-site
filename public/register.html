@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#231A14">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/app.css?v=dev">
 </head>
 <body class="ink">
   <main class="wrap wide">
@@ -15,17 +15,6 @@
       <a class="brand" href="/register"><img src="/img/patty.svg" alt=""> patty pay · register</a>
       <span class="row"><span class="live off" data-live>live</span><span class="small muted" id="who"></span></span>
     </header>
-
-    <!-- Sign in -->
-    <section id="login" class="stack narrow-col hidden">
-      <h2>sign in to the register</h2>
-      <form id="loginForm" class="stack" autocomplete="on">
-        <div class="field"><label for="username">username or email</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
-        <div class="field"><label for="password">password</label><input id="password" type="password" autocomplete="current-password" required></div>
-        <button class="btn amber" type="submit">sign in</button>
-      </form>
-      <p class="small"><a href="/forgot">forgot your password?</a></p>
-    </section>
 
     <!-- Register -->
     <div id="app" class="register hidden">
@@ -76,14 +65,10 @@
           <ul class="list small" id="activity"></ul>
         </details>
 
-        <div class="row">
-          <a class="link hidden" id="adminLink" href="/admin">dashboard</a>
-          <button class="link" id="logout" type="button">sign out</button>
-        </div>
       </section>
     </div>
   </main>
-  <script src="/js/common.js"></script>
-  <script src="/js/register.js"></script>
+  <script src="/js/common.js?v=dev"></script>
+  <script src="/js/register.js?v=dev"></script>
 </body>
 </html>

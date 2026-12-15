@@ -2,10 +2,10 @@
   const { $, api, toast } = PP;
   // Only go back to pages on this site.
   const nextParam = new URLSearchParams(location.search).get('next') || '';
-  const next = /^\/[a-z-]*$/.test(nextParam) ? nextParam : null;
+  const next = /^\/[a-z-]*(#[a-z]+)?$/.test(nextParam) ? nextParam : null;
 
   api('/api/auth/me').then(({ user }) => {
-    if (!user) location.assign('/register');
+    if (!user) location.assign('/login');
     else if (!user.mustChangePassword) location.assign(next || user.home);
   });
 
@@ -20,8 +20,5 @@
     }
   });
 
-  $('#logout').addEventListener('click', async () => {
-    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    location.assign('/register');
-  });
+  $('#logout').addEventListener('click', PP.signOut);
 })();

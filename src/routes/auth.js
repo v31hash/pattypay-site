@@ -24,6 +24,7 @@ const me = (u) => u && {
   email: u.email,
   mustChangePassword: u.mustChangePassword,
   home: accounts.homeFor(u.role),
+  can: accounts.abilities(u.role),
 };
 
 // ---------------------------------------------------------------- sign in / out

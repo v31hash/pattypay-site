@@ -1,14 +1,15 @@
 // Dashboard API for the owner, developer and admin.
 //   Everyone here: overview, settings, pool corrections.
-//   Owner + developer: see the team, send password reset links, sign
-//     everyone out, the system tab.
-//   Owner only: add people, invites, change roles, pause or unpause.
+//   Owner + developer: the full team screen (developer: view only), send
+//     password reset links, sign everyone out, the system tab.
+//   Admin: a team list, and delete cashiers.
+//   Owner only: add people, invites, edit, change roles, pause, delete.
 const os = require('node:os');
 const express = require('express');
 const config = require('../config');
 const { query } = require('../db');
 const { getSettings, updateSettings } = require('../lib/settings');
-const { HttpError, clientIp, int } = require('../lib/util');
+const { HttpError, clientIp, int, hashPassword, randomToken } = require('../lib/util');
 const { requireRole, signOutUser, signOutEveryone } = require('../lib/sessions');
 const accounts = require('../services/accounts');
 const email = require('../services/email');
@@ -24,14 +25,14 @@ router.use((req, res, next) => {
 });
 const teamView = requireRole(...PERMS.teamView);
 const teamManage = requireRole(...PERMS.teamManage);
+const deleteUsers = requireRole(...PERMS.deleteUsers);
 const resetLinks = requireRole(...PERMS.resetLinks);
 const signOutAll = requireRole(...PERMS.signOutAll);
 const system = requireRole(...PERMS.system);
 
 const log = (actorId, note) => query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, ?)", [actorId, String(note).slice(0, 250)]);
 
-// What this signed-in person may do, so the page shows the right tabs.
-const abilities = (role) => Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(role)]));
+const { abilities } = accounts;
 
 router.get('/overview', async (req, res) => {
   const [settings, numbers, today, orders, activity] = await Promise.all([
@@ -76,15 +77,16 @@ router.post('/adjust', async (req, res) => {
   res.json(await pool.adjust({ patties, note, actorId: req.user.id }));
 });
 
-// ---------------------------------------------------------------- team (view)
+// -- team (view)
 
 router.get('/team', teamView, async (req, res) => {
   const [users, invites] = await Promise.all([
     query(
       `SELECT id, role, first_name, last_name, username, email, active, must_change_password, last_login_at, created_at
-         FROM users ORDER BY active DESC, FIELD(role, 'owner', 'developer', 'admin', 'cashier'), first_name, last_name`,
+         FROM users WHERE deleted_at IS NULL ORDER BY active DESC, FIELD(role, 'owner', 'developer', 'admin', 'cashier'), first_name, last_name`,
     ),
-    accounts.listInvites(),
+    // Waiting-to-join is part of the owner's screen; admins don't see it.
+    PERMS.teamSeeAll.includes(req.user.role) ? accounts.listInvites() : [],
   ]);
   res.json({
     users: users.map((u) => ({
@@ -98,6 +100,7 @@ router.get('/team', teamView, async (req, res) => {
       mustChangePassword: Boolean(u.must_change_password),
       lastLoginAt: u.last_login_at,
       you: u.id === req.user.id,
+      canDelete: !accounts.deleteRule(req.user, u),
     })),
     invites: invites.map((i) => ({ id: i.id, email: i.email, role: i.role, sentAt: i.sent_at, expiresAt: i.expires_at, expired: Boolean(i.expired), invitedBy: i.invited_by })),
     emailReady: email.configured(),
@@ -105,7 +108,7 @@ router.get('/team', teamView, async (req, res) => {
   });
 });
 
-// ---------------------------------------------------------------- team (owner)
+// -- team (owner)
 
 // Set the account up now: the owner chooses everything.
 router.post('/users', teamManage, async (req, res) => {
@@ -145,7 +148,7 @@ router.post('/invites/:id/cancel', teamManage, async (req, res) => {
 // Edit name or email, change role, pause or unpause.
 router.patch('/users/:id', teamManage, async (req, res) => {
   const id = Number(req.params.id);
-  const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ?', [id]);
+  const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
   if (!u) throw new HttpError(404, 'No such account.');
   const { role, active, firstName, lastName, email: newEmail } = req.body || {};
 
@@ -183,10 +186,31 @@ router.patch('/users/:id', teamManage, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------------------------------------------------------------- team (owner + developer)
+// Delete an account (owner: anyone but themselves; admin: cashiers).
+// The row stays, so past sales and activity keep the person's name, but
+// the email and username are freed up and it can never sign in again.
+router.delete('/users/:id', deleteUsers, async (req, res) => {
+  const id = Number(req.params.id);
+  const [u] = await query(`SELECT id, role, username, ${FULL_NAME_SQL('users')} AS name FROM users WHERE id = ? AND deleted_at IS NULL`, [id]);
+  if (!u) throw new HttpError(404, 'No such account.');
+  const refused = accounts.deleteRule(req.user, u);
+  if (refused) throw new HttpError(403, refused);
+  if (u.role === 'owner') await accounts.assertNotLastOwner(id);
+  await query(
+    `UPDATE users SET active = 0, deleted_at = NOW(), email = NULL, username = ?, password_hash = ?, must_change_password = 0
+      WHERE id = ?`,
+    [`~deleted-${id}`, hashPassword(randomToken()), id],
+  );
+  await query('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [id]);
+  await signOutUser(id);
+  await log(req.user.id, `deleted ${u.role} ${u.username} (${u.name})`);
+  res.json({ ok: true });
+});
+
+// -- team (owner + developer)
 
 router.post('/users/:id/reset-link', resetLinks, async (req, res) => {
-  const [u] = await query('SELECT id, username, email, first_name, active FROM users WHERE id = ?', [Number(req.params.id)]);
+  const [u] = await query('SELECT id, username, email, first_name, active FROM users WHERE id = ? AND deleted_at IS NULL', [Number(req.params.id)]);
   if (!u || !u.active) throw new HttpError(404, 'No active account with that id.');
   const r = await accounts.sendResetLink(u);
   await log(req.user.id, `sent a password reset link to ${u.username}`);
@@ -200,7 +224,7 @@ router.post('/signout-everyone', signOutAll, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------------------------------------------------------------- system (owner + developer)
+// -- system (owner + developer)
 
 router.get('/system', system, async (req, res) => {
   const [[lastWebhook], [lastPaid], errors] = await Promise.all([

@@ -153,5 +153,143 @@
     return line;
   };
 
+  // ---------------------------------------------------------------- signed in?
+  // Team pages call this first. Not signed in: off to /login, then back here.
+  PP.signedIn = async () => {
+    const { user } = await PP.api('/api/auth/me');
+    const here = location.pathname + location.hash;
+    if (!user) {
+      location.replace(`/login?next=${encodeURIComponent(here)}`);
+      return new Promise(() => {}); // page is leaving
+    }
+    if (user.mustChangePassword) {
+      location.replace(`/new-password?next=${encodeURIComponent(here)}`);
+      return new Promise(() => {});
+    }
+    return user;
+  };
+
+  PP.signOut = async () => {
+    await PP.api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    location.assign('/login');
+  };
+
+  // ---------------------------------------------------------------- menu
+  // One menu for every team page. It only lists what this person can use;
+  // the server still checks every page and action.
+  //   const menu = PP.menu(user, 'register');  menu.setCurrent('orders');
+  PP.menu = (user, current) => {
+    const can = user.can || {};
+    const dash = (tab) => ({ key: tab, text: tab, href: `/admin#${tab}` });
+    const work = [{ key: 'register', text: 'register', href: '/register' }];
+    if (can.dashboard) work.push(dash('today'), dash('orders'), dash('settings'), dash('pool'));
+    if (can.teamView) work.push(dash('team'));
+    if (can.system) work.push(dash('system'));
+    const account = { key: 'account', text: 'my account', note: 'name, email, password', href: can.dashboard ? '/admin#account' : '/account' };
+    const customer = [
+      { text: 'order page', href: '/', external: true },
+      { text: 'free patty page', href: '/free', external: true },
+    ];
+
+    const items = new Map();
+    const link = (it) => {
+      const a = PP.el(
+        'a',
+        { class: 'menu-item', href: it.href, target: it.external ? '_blank' : null, rel: it.external ? 'noopener' : null },
+        PP.el('span', { text: it.text }),
+        PP.el('span', { class: 'menu-note', text: it.external ? '↗' : it.note || '' }),
+      );
+      if (it.key) items.set(it.key, a);
+      a.addEventListener('click', () => close());
+      return a;
+    };
+    const group = (title) => PP.el('div', { class: 'menu-group', text: title });
+    const signOut = PP.el('button', { class: 'menu-item menu-signout', type: 'button', text: 'sign out', onclick: PP.signOut });
+
+    const panel = PP.el(
+      'nav',
+      { class: 'menu-panel', id: 'menuPanel', 'aria-label': 'Menu', hidden: true },
+      group('work'),
+      work.map(link),
+      PP.el('div', { class: 'menu-sep' }),
+      group('you'),
+      link(account),
+      PP.el('div', { class: 'menu-sep' }),
+      group('customer pages'),
+      customer.map(link),
+      PP.el('div', { class: 'menu-sep' }),
+      signOut,
+    );
+    const button = PP.el('button', { class: 'menu-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'menuPanel', text: 'menu' });
+    const box = PP.el('div', { class: 'menu' }, button, panel);
+
+    function open() {
+      panel.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+    }
+    function close() {
+      panel.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+    }
+    button.addEventListener('click', () => (panel.hidden ? open() : close()));
+    document.addEventListener('click', (e) => {
+      if (!box.contains(e.target)) close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !panel.hidden) {
+        close();
+        button.focus();
+      }
+    });
+
+    function setCurrent(key) {
+      for (const [k, a] of items) {
+        a.classList.toggle('current', k === key);
+        if (k === key) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      }
+    }
+    setCurrent(current);
+    (PP.$('.top .row') || PP.$('.top')).append(box);
+    return { setCurrent, close };
+  };
+
+  // ---------------------------------------------------------------- your account
+  // The "your details" and "change your password" forms, used on the
+  // dashboard's account tab and on /account. onSaved(user) after a save.
+  PP.accountForms = (user, onSaved) => {
+    const fill = (u) => {
+      PP.$('#pFirst').value = u.firstName || '';
+      PP.$('#pLast').value = u.lastName || '';
+      PP.$('#pEmail').value = u.email || '';
+      PP.$('#pUser').value = u.username || '';
+    };
+    fill(user);
+    PP.$('#profileForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await PP.api('/api/auth/profile', { method: 'PATCH', body: { firstName: PP.$('#pFirst').value, lastName: PP.$('#pLast').value, email: PP.$('#pEmail').value } });
+        const fresh = (await PP.api('/api/auth/me')).user;
+        fill(fresh);
+        PP.toast('details saved.', 'good');
+        if (onSaved) onSaved(fresh);
+      } catch (err) {
+        PP.toast(err.message, 'bad');
+      }
+    });
+    PP.$('#pwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await PP.api('/api/auth/password', { method: 'POST', body: { current: PP.$('#pCur').value, next: PP.$('#pNew').value } });
+        PP.$('#pCur').value = '';
+        PP.$('#pNew').value = '';
+        PP.toast('password changed. other devices were signed out.', 'good');
+      } catch (err) {
+        PP.toast(err.message, 'bad');
+      }
+    });
+    return { fill };
+  };
+
   window.PP = PP;
 })();
