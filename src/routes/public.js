@@ -1,12 +1,17 @@
+/* -----------------------------------------------------------------------
+  PUBLIC-API
+  ------------------------------------------------------------------------ */
 // Anyone can use these: buying and gifting online, claiming a free patty,
 // and checking an order or a voucher.
 const express = require('express');
 const config = require('../config');
 const { query } = require('../db');
 const { getSettings } = require('../lib/settings');
-const { HttpError, rateLimit, ipHash, int } = require('../lib/util');
+const { HttpError, rateLimit, ipHash, int, cleanEmail } = require('../lib/util');
 const { deviceId } = require('../lib/sessions');
 const pool = require('../services/pool');
+const stock = require('../services/stock');
+const receipts = require('../services/receipts');
 const { paymentMode, createCheckout } = require('../services/stripe');
 
 const router = express.Router();
@@ -17,9 +22,10 @@ async function onlineMode(s) {
   return paymentMode();
 }
 
+/* ---------- STATE ---------- */
 router.get('/state', async (req, res) => {
   const s = await getSettings();
-  const [numbers, today] = await Promise.all([pool.poolNumbers(), pool.todayStats()]);
+  const [numbers, today, drinks, patty, left] = await Promise.all([pool.poolNumbers(), pool.todayStats(), stock.drinksForSale(), stock.pattyStock(), stock.pattiesLeft()]);
   res.set('Cache-Control', 'no-store');
   res.json({
     businessName: s.businessName,
@@ -32,10 +38,16 @@ router.get('/state', async (req, res) => {
     maxSelfQty: s.maxSelfQty,
     maxGiftQty: s.maxGiftQty,
     voucherMinutes: s.voucherMinutes,
+    // Sold out at the booth: no "for me" patties and no free claims.
+    pattySoldOut: patty.soldOut,
+    // How many patties can still be bought (for me + for the pool). null = no limit.
+    pattiesLeft: left,
+    drinks: drinks.map(({ stock: _left, ...d }) => d), // exact counts stay private
+    maxDrinkQty: stock.MAX_DRINK_QTY,
   });
 });
 
-// ---------------------------------------------------------------- online orders
+/* ---------- ONLINE-ORDERS ---------- */
 
 router.post('/order', rateLimit('order', 10, 600), async (req, res) => {
   const s = await getSettings();
@@ -44,9 +56,11 @@ router.post('/order', rateLimit('order', 10, 600), async (req, res) => {
   // The server sets every price; the phone only says how many.
   const selfQty = int(req.body?.selfQty, 0, s.maxSelfQty, 'Patties for you');
   const giftQty = int(req.body?.giftQty, 0, s.maxGiftQty, 'Patties for the pool');
-  if (selfQty + giftQty < 1) throw new HttpError(400, 'Choose at least one patty.');
+  const drinks = await stock.priceDrinks(req.body?.drinks);
+  if (selfQty + giftQty < 1 && !drinks.length) throw new HttpError(400, 'Choose at least one patty or drink.');
+  await stock.assertPattiesLeft(selfQty + giftQty);
 
-  const order = await pool.createOrder({ channel: 'online', selfQty, giftQty, priceCents: s.priceCents });
+  const order = await pool.createOrder({ channel: 'online', selfQty, giftQty, priceCents: s.priceCents, drinks });
   if (mode === 'demo') return res.json({ demo: true, orderId: order.id });
   res.json({ url: await createCheckout(order) });
 });
@@ -65,7 +79,7 @@ router.post('/order/:id/demo-pay', async (req, res) => {
 router.get('/order/:id', async (req, res) => {
   if (!UUID.test(req.params.id)) throw new HttpError(404, 'Not found.');
   const [o] = await query(
-    `SELECT id, channel, status, self_qty, gift_qty, amount_cents FROM orders
+    `SELECT id, receipt_no, channel, status, self_qty, gift_qty, price_cents, amount_cents, paid_at FROM orders
       WHERE id = ? AND channel = 'online' AND created_at > NOW() - INTERVAL 60 DAY`,
     [req.params.id],
   );
@@ -74,25 +88,37 @@ router.get('/order/:id', async (req, res) => {
     `SELECT code, qty, status, expires_at FROM vouchers WHERE order_id = ? AND kind = 'pickup' ORDER BY id DESC LIMIT 1`,
     [o.id],
   );
+  const drinks = await stock.orderDrinks(o.id);
   res.set('Cache-Control', 'no-store');
   res.json({
     status: o.status,
+    receipt: receipts.receiptNo(o.receipt_no),
+    paidAt: o.paid_at,
+    lines: receipts.lines(o, drinks),
     selfQty: o.self_qty,
     giftQty: o.gift_qty,
     amountCents: o.amount_cents,
     currency: config.currency,
+    drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })),
     pickup: pickup ? { code: pickup.code, qty: pickup.qty, status: pickup.status, expiresAt: pickup.expires_at } : null,
   });
 });
 
-// ---------------------------------------------------------------- free patties
+/* ---------- FREE-PATTIES ---------- */
 
 const voucherView = (v) =>
   v && { code: v.code, status: v.status, createdAt: v.created_at, expiresAt: v.expires_at };
 
 router.post('/claim', rateLimit('claim', 10, 600), async (req, res) => {
   const s = await getSettings();
-  const r = await pool.claimFree({ deviceHash: deviceId(req, res), ipHash: ipHash(req), settings: s });
+  const email = cleanEmail(req.body?.email, { required: true, label: 'Your email' });
+  const r = await pool.claimFree({
+    email,
+    deviceHash: deviceId(req, res),
+    ipHash: ipHash(req),
+    staffSignedIn: Boolean(req.user), // a team account is signed in on this browser
+    settings: s,
+  });
   res.json({ voucher: voucherView(r.voucher), existing: Boolean(r.existing) });
 });
 

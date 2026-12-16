@@ -26,9 +26,19 @@ const PERMS = {
   system: ['owner', 'developer'],
 };
 
-// What a role may do, sent to the browser so it shows the right buttons.
-// The server checks again on every call.
-const abilities = (role) => Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(role)]));
+// Changing drinks, prices and stock: always the owner; an admin or a
+// developer only when the owner has given them the menu & stock privilege
+// (for a developer that's for testing, and their changes are marked so).
+const MENU_PRIVILEGE_ROLES = ['admin', 'developer'];
+const canEditMenu = (u) => Boolean(u) && (u.role === 'owner' || (MENU_PRIVILEGE_ROLES.includes(u.role) && Boolean(u.canMenu)));
+
+// What someone may do, sent to the browser so it shows the right buttons.
+// Takes a signed-in user (or just a role). The server checks again on
+// every call.
+const abilities = (user) => {
+  const u = typeof user === 'string' ? { role: user } : user || {};
+  return { ...Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(u.role)])), menuEdit: canEditMenu(u) };
+};
 
 // Who may delete whom. Nobody deletes themselves; only an owner deletes
 // an owner or developer or admin; admins delete cashiers only.
@@ -82,7 +92,16 @@ async function emailTaken(address, q = query) {
 
 // ---------------------------------------------------------------- users
 
+// There is one owner. The first account (from /setup) is the owner; after
+// that nobody can be added, invited or promoted as a second owner.
+async function assertNoOwnerYet(role, q = query) {
+  if (role !== 'owner') return;
+  const [row] = await q(`SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND deleted_at IS NULL`);
+  if (row.n > 0) throw new HttpError(409, 'There can only be one owner.');
+}
+
 async function createUser({ role, firstName, lastName, email: address, username, password, mustChange }, q = query) {
+  await assertNoOwnerYet(cleanRole(role), q);
   const r = await q(
     `INSERT INTO users (role, first_name, last_name, username, email, password_hash, must_change_password)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -134,7 +153,7 @@ async function sendInviteEmail(invite, token, invitedByName) {
 
 async function createInvite({ email: rawEmail, role, invitedBy }) {
   const address = cleanEmail(rawEmail);
-  cleanRole(role);
+  await assertNoOwnerYet(cleanRole(role));
   if (await emailTaken(address)) throw new HttpError(409, 'An account already uses that email.');
   const token = randomToken(32);
   const id = await tx(async (q) => {
@@ -256,6 +275,9 @@ module.exports = {
   ROLES,
   PERMS,
   abilities,
+  canEditMenu,
+  assertNoOwnerYet,
+  MENU_PRIVILEGE_ROLES,
   deleteRule,
   INVITE_DAYS,
   RESET_HOURS,

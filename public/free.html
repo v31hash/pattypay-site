@@ -20,11 +20,22 @@
     <div class="split" id="choose">
       <section class="stack col-main">
         <h1>pov: a stranger just paid for your patty.</h1>
-        <p><b data-bind="available">0</b> waiting. tap below, then show your screen at the counter.</p>
-        <button class="btn ink big" id="claim" type="button">get my free patty</button>
+        <p><b data-bind="available">0</b> waiting. enter your email, tap below, then show your screen at the counter.</p>
+        <form class="card stack" id="claimForm" novalidate>
+          <div class="field">
+            <label for="fEmail">your email</label>
+            <input id="fEmail" type="email" autocomplete="email" inputmode="email" maxlength="254" required>
+          </div>
+          <div class="problem hidden" id="claimProblem" role="alert">
+            <b id="claimProblemTitle"></b>
+            <span id="claimProblemText"></span>
+          </div>
+          <p class="small muted">one free patty per person a day. your email is only used to keep it fair, never for marketing, and isn't shown to the person who gifted it.</p>
+          <button class="btn ink big" id="claim" type="submit">get my free patty</button>
+        </form>
 
         <div id="empty" class="card hidden">
-          <h2>every patty's been claimed for now.</h2>
+          <h2 id="emptyTitle">every patty's been claimed for now.</h2>
           <p>strangers keep gifting all day. this page checks again by itself, so keep it open. you can also ask at the counter.</p>
         </div>
         <div id="closed" class="card hidden">

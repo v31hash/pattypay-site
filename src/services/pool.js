@@ -1,3 +1,6 @@
+/* -----------------------------------------------------------------------
+  POOL
+  ------------------------------------------------------------------------ */
 // The community pool and everything that moves it.
 //
 // pool.patties = gifted patties that are paid for and not handed out yet.
@@ -6,9 +9,14 @@
 //
 // Every change runs in a transaction that locks the pool row first, so two
 // phones can never claim the same last patty.
+//
+// Gift tracking: each free patty is linked to the oldest gifted patty that
+// is still waiting (first in, first out), so every receipt can show where
+// its gifts went. Patties added by hand on the pool tab have no receipt.
 const crypto = require('node:crypto');
 const { query, tx } = require('../db');
-const { HttpError, randomCode, dayStartUtc } = require('../lib/util');
+const { HttpError, randomCode, dayStartUtc, dayEndUtc } = require('../lib/util');
+const stock = require('./stock');
 
 const FREE_CODE_LEN = 4; // short-lived, typed at the register
 const PICKUP_CODE_LEN = 6; // lasts for days, so longer
@@ -32,9 +40,9 @@ async function insertVoucher(q, v, codeLen) {
     const code = randomCode(codeLen);
     try {
       const r = await q(
-        `INSERT INTO vouchers (code, kind, qty, order_id, status, device_hash, ip_hash, expires_at)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?, NOW() + INTERVAL ? MINUTE)`,
-        [code, v.kind, v.qty || 1, v.orderId || null, v.deviceHash || null, v.ipHash || null, v.minutes],
+        `INSERT INTO vouchers (code, kind, qty, order_id, status, device_hash, ip_hash, email, gift_order_id, issued_by, expires_at)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ${v.expiresAt ? '?' : 'NOW() + INTERVAL ? MINUTE'})`,
+        [code, v.kind, v.qty ?? 1, v.orderId || null, v.deviceHash || null, v.ipHash || null, v.email || null, v.giftOrderId || null, v.issuedBy || null, v.expiresAt || v.minutes],
       );
       return (await q('SELECT * FROM vouchers WHERE id = ?', [r.insertId]))[0];
     } catch (err) {
@@ -44,7 +52,20 @@ async function insertVoucher(q, v, codeLen) {
   throw new HttpError(503, 'Please try again.');
 }
 
-// ---------------------------------------------------------------- numbers
+// The paid order whose gifted patties have waited longest, or null when the
+// patty being given out was added by hand. A code that is open or used
+// counts as taken; one that expired or was cancelled frees its patty again.
+async function giftSource(q) {
+  const [row] = await q(
+    `SELECT o.id FROM orders o
+      WHERE o.status = 'paid' AND o.gift_qty > 0
+        AND o.gift_qty > (SELECT COUNT(*) FROM vouchers v WHERE v.gift_order_id = o.id AND v.status IN ('pending', 'redeemed'))
+      ORDER BY o.paid_at, o.receipt_no LIMIT 1`,
+  );
+  return row ? row.id : null;
+}
+
+/* ---------- NUMBERS ---------- */
 
 async function poolNumbers() {
   const [row] = await query(
@@ -67,21 +88,31 @@ async function todayStats() {
   return { gifted: Number(row.gifted), claimed: Number(row.claimed), pickups: Number(row.pickups), raisedCents: Number(row.raised_cents) };
 }
 
-// ---------------------------------------------------------------- orders
+/* ---------- ORDERS ---------- */
 
-async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy }) {
+// drinks: [{ id, qty, priceCents }] from stock.priceDrinks (priced by the server).
+// email: the customer's, for a cash receipt (optional).
+async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, email, drinks = [] }) {
   const id = crypto.randomUUID();
-  await query(
-    `INSERT INTO orders (id, channel, status, self_qty, gift_qty, price_cents, amount_cents, recorded_by)
-     VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
-    [id, channel, selfQty, giftQty, priceCents, (selfQty + giftQty) * priceCents, recordedBy || null],
-  );
+  const drinksCents = drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
+  await tx(async (q) => {
+    await q(
+      `INSERT INTO orders (id, channel, status, self_qty, gift_qty, price_cents, amount_cents, recorded_by, email)
+       VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+      [id, channel, selfQty, giftQty, priceCents, (selfQty + giftQty) * priceCents + drinksCents, recordedBy || null, email || null],
+    );
+    for (const d of drinks) {
+      await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents) VALUES (?, ?, ?, ?)', [id, d.id, d.qty, d.priceCents]);
+    }
+  });
   return (await query('SELECT * FROM orders WHERE id = ?', [id]))[0];
 }
 
-// Marks an order paid and applies it: gifted patties go into the pool, and
-// an online order with patties for the buyer gets a pickup code. Safe to
-// call twice (Stripe can send the same event more than once).
+// Marks an order paid and applies it: it gets the next receipt number,
+// gifted patties go into the pool, and an online order with patties for the
+// buyer gets a pickup code. Safe to call twice (Stripe can send the same
+// event more than once). The pool row is locked first, so receipt numbers
+// never clash.
 async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 } = {}) {
   return tx(async (q) => {
     const patties = await lockPool(q);
@@ -92,18 +123,28 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
     );
     const [order] = await q('SELECT * FROM orders WHERE id = ?', [orderId]);
     if (!r.affectedRows) return { order, already: true };
+    if (!order.receipt_no) {
+      const [{ next }] = await q('SELECT COALESCE(MAX(receipt_no), 1000) + 1 AS next FROM orders');
+      await q('UPDATE orders SET receipt_no = ? WHERE id = ?', [next, orderId]);
+      order.receipt_no = next;
+    }
 
     if (order.gift_qty > 0) {
       await savePool(q, patties + order.gift_qty);
       await ledger(q, { type: 'gift', patties: order.gift_qty, cents: order.gift_qty * order.price_cents, orderId, actorId, note: order.channel });
     }
     let pickup = null;
-    if (order.self_qty > 0) {
-      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents, orderId, actorId, note: `${order.channel}, ${order.self_qty} for the buyer` });
-      // Cash buyers get their patty over the counter; online buyers get a code.
-      if (order.channel === 'online') {
-        pickup = await insertVoucher(q, { kind: 'pickup', qty: order.self_qty, orderId, minutes: pickupDays * 24 * 60 }, PICKUP_CODE_LEN);
-      }
+    const drinks = await stock.orderDrinks(orderId, q);
+    const drinksCents = drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
+    if (order.self_qty > 0 || drinks.length) {
+      const what = [order.self_qty ? `${order.self_qty} for the buyer` : '', ...drinks.map((d) => `${d.qty} ${d.name}`)].filter(Boolean).join(', ');
+      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents + drinksCents, orderId, actorId, note: `${order.channel}, ${what}`.slice(0, 250) });
+      // Drinks come off stock once paid for.
+      if (drinks.length) await stock.takeDrinks(q, orderId, { actorId, note: order.channel });
+      // Cash buyers get their patty and drinks over the counter (so the
+      // patties come off stock now); online buyers get a pickup code.
+      if (order.channel === 'cash') await stock.takePatties(q, order.self_qty, { kind: 'sale', actorId });
+      else pickup = await insertVoucher(q, { kind: 'pickup', qty: order.self_qty, orderId, minutes: pickupDays * 24 * 60 }, PICKUP_CODE_LEN);
     }
     return { order, pickup };
   });
@@ -128,6 +169,9 @@ async function refundOrder(orderId, { full, note }) {
     const held = await heldCount(q);
     const takeBack = Math.min(order.gift_qty, Math.max(0, patties - held));
     await savePool(q, patties - takeBack);
+    // Drinks not picked up yet go back into stock.
+    const [openPickup] = await q(`SELECT id FROM vouchers WHERE order_id = ? AND kind = 'pickup' AND status = 'pending' LIMIT 1`, [orderId]);
+    if (openPickup) await stock.returnDrinks(q, orderId, note);
     await q(`UPDATE vouchers SET status = 'cancelled', closed_at = NOW() WHERE order_id = ? AND status = 'pending'`, [orderId]);
     await q(`UPDATE orders SET status = 'refunded', refunded_at = NOW() WHERE id = ?`, [orderId]);
     const short = order.gift_qty - takeBack;
@@ -142,32 +186,75 @@ async function refundOrder(orderId, { full, note }) {
   });
 }
 
-// ---------------------------------------------------------------- free patties
+/* ---------- FREE-PATTIES ---------- */
 
-async function claimFree({ deviceHash, ipHash, settings }) {
+// Things both ways of getting a free patty check: a patty is waiting, the
+// booth has patties, the email isn't a team member's and hasn't had one
+// today. Runs inside the pool lock.
+async function freeChecks(q, patties, email) {
+  if (patties - (await heldCount(q)) < 1) throw new HttpError(409, "Every patty's been claimed for now.", { empty: true });
+  if ((await stock.pattyStock(q)).soldOut) throw new HttpError(409, 'The booth has sold out of patties for now. Check back soon.', { soldOut: true });
+  const [staff] = await q('SELECT id FROM users WHERE LOWER(email) = ? AND deleted_at IS NULL LIMIT 1', [email]);
+  if (staff) throw new HttpError(403, "That email belongs to someone on the Patty Pay team. Team members can't get a free patty.", { staff: true });
+  const [used] = await q(
+    `SELECT COUNT(*) AS n FROM vouchers WHERE kind = 'free' AND email = ? AND status IN ('pending', 'redeemed') AND created_at >= ?`,
+    [email, dayStartUtc()],
+  );
+  if (used.n) throw new HttpError(429, 'That email has had its free patty today. Come back tomorrow.', { emailUsed: true });
+}
+
+// From the free page on someone's phone. One free patty per email and one
+// per phone (cookie) a day. A browser signed in to a team account can't
+// claim at all, so staff can't use the free page for themselves.
+async function claimFree({ email, deviceHash, ipHash, staffSignedIn, settings }) {
   if (!settings.boothOpen) throw new HttpError(409, 'The booth is closed right now. Come back when it opens.');
+  if (staffSignedIn) throw new HttpError(403, "You're signed in to a team account. Team members can't claim a free patty.", { staff: true });
   return tx(async (q) => {
     const patties = await lockPool(q);
     await expire(q);
 
-    // One open voucher per phone: hand back the one it already has.
+    // One open code per phone: hand back the one it already has.
     const [mine] = await q(`SELECT * FROM vouchers WHERE status = 'pending' AND kind = 'free' AND device_hash = ? LIMIT 1`, [deviceHash]);
     if (mine) return { voucher: mine, existing: true };
 
-    if (patties - (await heldCount(q)) < 1) throw new HttpError(409, "Every patty's been claimed for now.", { empty: true });
+    await freeChecks(q, patties, email);
+    const [phone] = await q(
+      `SELECT COUNT(*) AS n FROM vouchers WHERE kind = 'free' AND device_hash = ? AND status IN ('pending', 'redeemed') AND created_at >= ?`,
+      [deviceHash, dayStartUtc()],
+    );
+    if (phone.n) throw new HttpError(429, 'This phone has had its free patty today, even with another email. Come back tomorrow.', { phoneUsed: true });
 
-    if (settings.perDeviceDaily > 0) {
-      const [row] = await q(
-        `SELECT COUNT(*) AS n FROM vouchers WHERE kind = 'free' AND device_hash = ? AND status IN ('pending', 'redeemed') AND created_at >= ?`,
-        [deviceHash, dayStartUtc()],
-      );
-      if (row.n >= settings.perDeviceDaily) throw new HttpError(429, "You've had your free patty for today. Ask at the register if you need help.");
-    }
-
-    const voucher = await insertVoucher(q, { kind: 'free', deviceHash, ipHash, minutes: settings.voucherMinutes }, FREE_CODE_LEN);
+    const voucher = await insertVoucher(
+      q,
+      { kind: 'free', deviceHash, ipHash, email, giftOrderId: await giftSource(q), minutes: settings.voucherMinutes },
+      FREE_CODE_LEN,
+    );
     return { voucher };
   });
 }
+
+// From the register: staff email a code to someone at the booth. No phone
+// check (it's the staff member's device), but the email limit still
+// applies, and no team member's email can be used, the sender's included.
+// The code lasts until the end of the day.
+async function issueFree({ email, actorId, settings }) {
+  if (!settings.boothOpen) throw new HttpError(409, 'The booth is marked closed, so free patties are off. Open it in settings first.');
+  return tx(async (q) => {
+    const patties = await lockPool(q);
+    await expire(q);
+    await freeChecks(q, patties, email);
+    const voucher = await insertVoucher(
+      q,
+      { kind: 'free', email, issuedBy: actorId, giftOrderId: await giftSource(q), expiresAt: dayEndUtc() },
+      FREE_CODE_LEN,
+    );
+    await ledger(q, { type: 'freesent', voucherId: voucher.id, actorId });
+    return voucher;
+  });
+}
+
+// The email didn't go out: the code can't reach anyone, so it's dropped.
+const cancelVoucher = (id) => query(`UPDATE vouchers SET status = 'cancelled', closed_at = NOW() WHERE id = ? AND status = 'pending'`, [id]);
 
 async function voucherForDevice(deviceHash) {
   const [v] = await query(
@@ -185,7 +272,7 @@ async function cancelFree(deviceHash) {
   return r.affectedRows > 0;
 }
 
-// ---------------------------------------------------------------- register
+/* ---------- REGISTER ---------- */
 
 async function redeem(rawCode, actorId) {
   const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -202,13 +289,18 @@ async function redeem(rawCode, actorId) {
       throw new HttpError(404, why ? `${code} ${why}.` : `No open code ${code}.`);
     }
     await q(`UPDATE vouchers SET status = 'redeemed', closed_at = NOW(), redeemed_by = ? WHERE id = ?`, [actorId, v.id]);
+    let drinks = [];
     if (v.kind === 'free') {
       await savePool(q, patties - 1);
       await ledger(q, { type: 'redeem', patties: -1, voucherId: v.id, actorId });
+      await stock.takePatties(q, 1, { kind: 'free', actorId });
     } else {
-      await ledger(q, { type: 'pickup', voucherId: v.id, orderId: v.order_id, actorId, note: `${v.qty} for the buyer` });
+      drinks = await stock.orderDrinks(v.order_id, q);
+      const what = [v.qty ? `${v.qty} for the buyer` : '', ...drinks.map((d) => `${d.qty} ${d.name}`)].filter(Boolean).join(', ');
+      await ledger(q, { type: 'pickup', voucherId: v.id, orderId: v.order_id, actorId, note: what.slice(0, 250) });
+      await stock.takePatties(q, v.qty, { kind: 'pickup', actorId });
     }
-    return { kind: v.kind, qty: v.qty, code };
+    return { kind: v.kind, qty: v.qty, code, drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })) };
   });
 }
 
@@ -235,10 +327,13 @@ async function openFreeVouchers() {
 async function recentActivity(limit) {
   return query(
     `SELECT l.id, l.at, l.type, l.patties_delta, l.cents, l.note,
-            TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor, u.role AS actor_role, v.code
+            TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor, u.role AS actor_role, v.code,
+            o.receipt_no, g.receipt_no AS gift_receipt_no
        FROM ledger l
        LEFT JOIN users u ON u.id = l.actor_id
        LEFT JOIN vouchers v ON v.id = l.voucher_id
+       LEFT JOIN orders o ON o.id = l.order_id
+       LEFT JOIN orders g ON g.id = v.gift_order_id AND l.type = 'redeem'
       ORDER BY l.id DESC LIMIT ?`,
     [limit],
   );
@@ -252,6 +347,8 @@ module.exports = {
   markOrderStatus,
   refundOrder,
   claimFree,
+  issueFree,
+  cancelVoucher,
   voucherForDevice,
   cancelFree,
   redeem,

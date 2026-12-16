@@ -31,13 +31,22 @@
 
         <div class="card stack" id="orderBox">
           <div class="stepper" id="selfStep">
-            <div class="label"><b>for me</b><span>pick it up at the booth with a code</span></div>
+            <div class="label"><b>for me <span class="tag out hidden" id="selfSoldOut">sold out</span></b><span id="selfNote">pick it up at the booth with a code</span></div>
             <div class="ctrl"><button type="button" aria-label="one less for me">−</button><output>0</output><button type="button" aria-label="one more for me">+</button></div>
           </div>
           <div class="stepper" id="giftStep">
             <div class="label"><b>for the pool</b><span>a stranger gets it free</span></div>
             <div class="ctrl"><button type="button" aria-label="one less for the pool">−</button><output>1</output><button type="button" aria-label="one more for the pool">+</button></div>
           </div>
+          <p class="small patty-left hidden" id="pattyLeftNote"></p>
+          <div id="drinksBox" class="drinks-box stack hidden">
+            <div>
+              <b class="display">add a drink</b>
+              <p class="small muted">for you, picked up at the booth with your code.</p>
+            </div>
+            <div id="drinkList"></div>
+          </div>
+          <ul class="order-lines" id="orderLines"></ul>
           <div class="total"><span id="summary">1 patty</span><b id="total">$5.00</b></div>
           <button class="btn chilli big" id="pay" type="button">continue to secure checkout</button>
           <p class="small muted center" id="payNote">apple pay, google pay and cards on stripe's secure page. we never see your card.</p>

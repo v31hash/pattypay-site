@@ -1,3 +1,6 @@
+/* -----------------------------------------------------------------------
+  SHARED-HELPERS
+  ------------------------------------------------------------------------ */
 // Shared helpers. Server text always goes in with textContent (never
 // innerHTML), so names and codes can't inject markup.
 (function () {
@@ -134,6 +137,7 @@
     gift: 'gifted to the pool',
     sale: 'sold',
     redeem: 'free patty given',
+    freesent: 'free code emailed',
     pickup: 'online order picked up',
     adjust: 'pool corrected',
     refund: 'refunded',
@@ -144,16 +148,18 @@
   };
   PP.activityLine = (a, currency, { showMoney = true } = {}) => {
     const parts = [ACTIVITY[a.type] || a.type];
+    if (a.receipt_no) parts.push(`R-${a.receipt_no}`);
     if (a.code) parts.push(a.code);
     let line = parts.join(' · ');
     if (a.patties_delta) line += ` (${a.patties_delta > 0 ? '+' : ''}${a.patties_delta})`;
     if (showMoney && a.cents) line += ` · ${PP.money(a.cents, currency)}`;
     if (a.actor) line += ` · ${a.actor}${a.actor_role === 'developer' ? ' (developer)' : ''}`;
+    if (a.gift_receipt_no) line += ` · gift from R-${a.gift_receipt_no}`;
     if (a.note && a.type !== 'signin' && showMoney) line += ` · ${a.note}`;
     return line;
   };
 
-  // ---------------------------------------------------------------- signed in?
+  /* ---------- SIGNED-IN ---------- */
   // Team pages call this first. Not signed in: off to /login, then back here.
   PP.signedIn = async () => {
     const { user } = await PP.api('/api/auth/me');
@@ -174,17 +180,15 @@
     location.assign('/login');
   };
 
-  // ---------------------------------------------------------------- menu
+  /* ---------- MENU ---------- */
   // One menu for every team page. It only lists what this person can use;
   // the server still checks every page and action.
-  //   const menu = PP.menu(user, 'register');  menu.setCurrent('orders');
+  //   const menu = PP.menu(user, 'register');  menu.setCurrent('admin');
   PP.menu = (user, current) => {
     const can = user.can || {};
-    const dash = (tab) => ({ key: tab, text: tab, href: `/admin#${tab}` });
+    // The dashboard has its own tabs, so the menu links to it once.
     const work = [{ key: 'register', text: 'register', href: '/register' }];
-    if (can.dashboard) work.push(dash('today'), dash('orders'), dash('settings'), dash('pool'));
-    if (can.teamView) work.push(dash('team'));
-    if (can.system) work.push(dash('system'));
+    if (can.dashboard) work.push({ key: 'admin', text: 'admin', note: 'the dashboard', href: '/admin' });
     const account = { key: 'account', text: 'my account', note: 'name, email, password', href: can.dashboard ? '/admin#account' : '/account' };
     const customer = [
       { text: 'order page', href: '/', external: true },
@@ -254,7 +258,7 @@
     return { setCurrent, close };
   };
 
-  // ---------------------------------------------------------------- your account
+  /* ---------- YOUR-ACCOUNT ---------- */
   // The "your details" and "change your password" forms, used on the
   // dashboard's account tab and on /account. onSaved(user) after a save.
   PP.accountForms = (user, onSaved) => {

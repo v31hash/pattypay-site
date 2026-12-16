@@ -32,6 +32,14 @@
         <p class="small muted">4-character codes are free patties. 6-character codes are online orders to pick up.</p>
         <div id="result" class="result hidden" role="status" aria-live="polite"></div>
 
+        <!-- LAST-SALE: shown for a minute, so the receipt number can be read out -->
+        <div class="last-sale hidden" id="lastSale" role="status" aria-live="polite">
+          <b>cash sale recorded · <span class="mono rno" id="lsNo"></span></b>
+          <span id="lsWhat"></span>
+          <span class="small" id="lsEmail"></span>
+        </div>
+
+        <p class="small muted" id="stockLine"></p>
         <div class="statrow">
           <div><span>gifted</span><b id="sGifted">0</b></div>
           <div><span>free given</span><b id="sClaimed">0</b></div>
@@ -51,9 +59,38 @@
             <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
             <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
           </div>
+          <div id="drinkArea" class="stack hidden">
+            <p class="small"><b class="display">drinks</b> <span class="muted">· tap to add, tap the number to take one off</span></p>
+            <div class="drink-tiles" id="drinkTiles"></div>
+          </div>
+          <div class="field receipt-email" id="receiptEmail">
+            <label for="cashEmail">email for a receipt <span class="muted">(optional)</span></label>
+            <input id="cashEmail" type="email" autocomplete="off" inputmode="email" maxlength="254">
+            <span class="small muted">ask "would you like a receipt by email?" leave it empty if not. a receipt is saved either way.</span>
+          </div>
           <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
           <button class="btn amber" id="cashGo" type="button">record cash sale</button>
         </div>
+
+        <!-- FREE-PATTY-FOR-SOMEONE -->
+        <form class="card dark stack" id="giveForm" novalidate autocomplete="off">
+          <h3>free patty for someone</h3>
+          <p class="small muted">for someone without a phone handy, or who asks at the counter. they get the code by email and show it like any free code.</p>
+          <div class="field">
+            <label for="giveEmail">their email</label>
+            <input id="giveEmail" type="email" inputmode="email" maxlength="254">
+          </div>
+          <div class="problem hidden" id="giveProblem" role="alert">
+            <b id="giveProblemTitle"></b>
+            <span id="giveProblemText"></span>
+          </div>
+          <div class="sent hidden" id="giveSent" role="status">
+            <b id="giveSentTitle"></b>
+            <span class="small">they show the code at the counter, then you redeem it as usual. it lasts until 11:59 pm tonight.</span>
+          </div>
+          <p class="small muted">one per email a day. a team member's email can't be used, including yours. the code is logged as sent by you.</p>
+          <button class="btn amber" id="giveGo" type="submit" disabled>email them a free patty code</button>
+        </form>
 
         <details class="card dark">
           <summary class="display">open free codes</summary>

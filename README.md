@@ -14,10 +14,25 @@ cPanel with a MySQL database: no Docker, no Redis, no websockets.
 | Sarah, online | Picks 1 for her + 2 for the pool, pays $15 on Stripe. Gets pickup code `M4TXQ2`. | +2 |
 | Cashier | Types `M4TXQ2`, hands Sarah her patty. | no change |
 | Ahmed, in person | Pays $10 cash: 1 for him, 1 for the pool. Cashier taps **record cash sale**. | +1 |
-| Mike, needs one | Opens `/free`, taps the button, gets code `K7QP` (good for 15 minutes). | 1 held |
+| Mike, needs one | Opens `/free`, types his email, taps the button, gets code `K7QP` (good for 15 minutes). | 1 held |
 | Cashier | Types `K7QP`, gives Mike a patty. | −1 |
 
 If Mike never comes, his code expires and the held patty goes back to the pool.
+
+**Receipts.** Every sale gets a receipt number (`R-1001`, `R-1002`…), shown on the
+dashboard's **receipts** tab. Cash customers can give an email for a receipt (optional).
+Online buyers get Stripe's receipt; Stripe's receipt number and link are saved on ours,
+so the receipts tab finds a sale by either number, or by its pickup code.
+
+**Free patty limits.** One free patty per email and one per phone a day (the phone is
+known by a cookie, so a second email on the same phone is refused). No team member's
+email can get one, and a browser signed in to a team account can't claim on `/free`.
+At the register, staff can **email a free patty code** to someone at the booth: the email
+limit still applies, the staff member never sees the code, and it lasts until midnight.
+
+**Where gifts go.** Each free patty is linked to the oldest gifted patty still waiting, so
+a receipt shows which of its gifted patties were given out, when, and by whom (the
+person's email is shown masked, like `s***@example.com`).
 
 - **4-character codes** are free patties. **6-character codes** are online pickups.
 - Refunds and disputes are handled in the Stripe dashboard. The app takes the
@@ -31,7 +46,7 @@ If Mike never comes, his code expires and the held patty goes back to the pool.
 | `/free` | anyone who needs a patty |
 | `/login` | the one sign-in page for the whole team; sends each person to their page |
 | `/register` | cashier tablet (every role) |
-| `/admin` | dashboard for owner, developer and admin (`/admin#team` opens a tab) |
+| `/admin` | dashboard for owner, developer and admin (`/admin#team` opens a tab, `/admin#stock` the menu & stock tab) |
 | `/account` | your own name, email and password (how cashiers reach theirs) |
 | `/setup` | creates the owner account once, then does nothing |
 | `/join` | finish an account from an email invite |
@@ -51,15 +66,37 @@ If Mike never comes, his code expires and the held patty goes back to the pool.
 | Send password reset links | ✓ | ✓ | | |
 | Sign everyone out (lost tablet) | ✓ | ✓ | | |
 | Delete accounts | ✓ anyone | | cashiers only | |
+| Menu & stock: see prices, drinks and stock | ✓ | ✓ | ✓ | counts on the register |
+| Menu & stock: change prices, drinks and stock | ✓ | if allowed, for testing | if allowed | |
 | Add people, invites, edit names and emails, change roles, pause or unpause | ✓ | | | |
 
-The app always keeps at least one active owner, and nobody can delete their own
+There is one owner: the account made at `/setup`. Nobody can be added, invited or
+promoted as a second owner, the owner can't step down, and nobody can delete their own
 account. The developer role is for whoever looks after the app: support, not
 staffing decisions. The owner can pause it.
 
 **Menu.** Every team page has a **menu** (top right) listing only the pages that
 person can use: register, the dashboard tabs, my account, the customer pages and
 sign out. The server checks every page and action anyway; hiding links is tidiness.
+
+**Menu & stock** (dashboard tab). The patty price, patty stock, drinks (brand,
+flavour, price, stock, warning level, on sale) and stock history. The owner can
+give an admin or a developer the **menu & stock privilege** in that person's edit
+panel; it stays on until the owner turns it off. A developer's changes are marked
+"testing" in stock history.
+
+- **Stock goes down by itself.** Patties when handed over (cash sale, free code,
+  pickup code). Drinks when paid for (cash sale or online order). A full refund puts
+  an online order's drinks back if they weren't picked up.
+- **Update stock** adds what you received; **stock count** sets the count after a count.
+- **Patty stock starts "not counted yet".** Nothing shows sold out until the first
+  stock count.
+- **Left to sell** = patty stock, less patties already owed (waiting in the pool, and
+  online pickups not collected yet). Orders and cash sales, for the customer and for
+  the pool together, can't go past it. At 0, patties show sold out.
+- **Once a drink has sold**, its brand and flavour are locked and it can't be deleted
+  (so past sales keep their name). Untick "on sale" to hide it. Price can always change;
+  past sales keep the price they were sold at.
 
 **Deleting** signs the person out everywhere and they can never sign in again. Their
 row stays, so past sales and activity keep their name; their email and username are

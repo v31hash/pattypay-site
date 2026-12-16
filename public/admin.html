@@ -22,7 +22,8 @@
     <div id="dash" class="hidden">
       <nav class="admin-tabs" role="tablist" id="tabs">
         <button role="tab" data-tab="today" aria-selected="true">today</button>
-        <button role="tab" data-tab="orders" aria-selected="false">orders</button>
+        <button role="tab" data-tab="receipts" aria-selected="false">receipts</button>
+        <button role="tab" data-tab="stock" aria-selected="false" class="has-new">menu &amp; stock <span class="tab-new" aria-label="new">new</span></button>
         <button role="tab" data-tab="settings" aria-selected="false">settings</button>
         <button role="tab" data-tab="pool" aria-selected="false">pool</button>
         <button role="tab" data-tab="team" aria-selected="false" data-can="teamView">team</button>
@@ -47,16 +48,101 @@
         </div>
       </section>
 
-      <!-- ORDERS -->
-      <section class="stack hidden" data-panel="orders">
-        <p class="small muted">the last 50 paid or refunded orders. refunds are made in your stripe dashboard; the pool updates by itself.</p>
+      <!-- RECEIPTS -->
+      <section class="stack hidden" data-panel="receipts">
+        <div class="receipts-head">
+          <p class="small muted">every sale gets a receipt: online, cash, and gifts to the pool. refunds are made in your stripe dashboard; the pool updates by itself.</p>
+          <form id="receiptSearch" role="search">
+            <label for="receiptQuery" class="sr-only">find a receipt</label>
+            <input id="receiptQuery" type="search" maxlength="60" placeholder="find R-1044 or a stripe receipt number">
+          </form>
+        </div>
         <div class="card table-wrap">
-          <table class="table">
+          <table class="table receipts-table">
             <thead>
-              <tr><th>when</th><th>how</th><th>for buyer</th><th>for pool</th><th>amount</th><th>status</th><th>by</th></tr>
+              <tr><th>receipt</th><th>when</th><th>how</th><th>what</th><th>total</th><th>gifts</th><th></th></tr>
             </thead>
-            <tbody id="orders"></tbody>
+            <tbody id="receipts"></tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- MENU-AND-STOCK -->
+      <section class="stack hidden" data-panel="stock">
+        <p id="stockBanner" class="notice hidden"></p>
+
+        <div class="card stock-patties">
+          <div class="stack">
+            <h3>patties</h3>
+            <div class="stock-numbers">
+              <div>
+                <b class="stock-big" id="pStock">0</b>
+                <span class="small muted block" id="pStockLabel">in stock at the booth</span>
+                <span class="stock-left block" id="pLeft"></span>
+              </div>
+              <div>
+                <b class="stock-mid" id="pPool">0</b>
+                <span class="small muted block">waiting in the pool</span>
+              </div>
+            </div>
+            <p class="small muted">every patty handed over, paid or free, comes off this count. left to sell is the stock less the patties already owed to the pool and to online pickups.</p>
+            <div class="row" id="pStockActions"></div>
+          </div>
+          <form id="pattyForm" class="stack">
+            <div class="settings-grid">
+              <div class="field"><label for="pPrice">price (dollars)</label><input id="pPrice" inputmode="decimal"></div>
+              <div class="field"><label for="pWarn">warn me when stock is at</label><input id="pWarn" inputmode="numeric"></div>
+            </div>
+            <p class="small muted">at 0 left to sell, patties show <b>sold out</b> on the order page and the register. free patties already in the pool can still be claimed.</p>
+            <div class="row" id="pattySaveRow">
+              <button class="btn small ink" type="submit" id="pattySave">save patties</button>
+            </div>
+          </form>
+          <div id="pStockPanel" class="stock-slot"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row between">
+            <div>
+              <h3>drinks</h3>
+              <p class="small muted">sold for the customer only. drinks don't go in the pool.</p>
+            </div>
+            <div id="addDrinkSlot"></div>
+          </div>
+          <form id="addDrinkForm" class="stock-panel stack hidden" autocomplete="off">
+            <b class="panel-title">add a drink</b>
+            <div class="drink-grid">
+              <div class="field">
+                <label for="aBrand">brand</label>
+                <input id="aBrand" list="brandList" maxlength="40" placeholder="e.g. Coca-Cola">
+                <datalist id="brandList"></datalist>
+                <span class="small muted">pick one or type a new brand</span>
+              </div>
+              <div class="field"><label for="aFlav">flavour</label><input id="aFlav" maxlength="60" placeholder="e.g. Cherry"></div>
+              <div class="field"><label for="aPrice">price (dollars)</label><input id="aPrice" inputmode="decimal" placeholder="2.00"></div>
+              <div class="field"><label for="aStock">starting stock</label><input id="aStock" inputmode="numeric" placeholder="0"></div>
+              <div class="field"><label for="aWarn">warn me at</label><input id="aWarn" inputmode="numeric" placeholder="6"></div>
+            </div>
+            <div class="row">
+              <button class="btn small ink" type="submit" id="aSave">add drink</button>
+              <button class="btn small" type="button" id="aCancel">cancel</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table class="table drinks-table">
+              <thead>
+                <tr><th>brand</th><th>flavour</th><th>price</th><th>stock</th><th>on sale</th><th></th></tr>
+              </thead>
+              <tbody id="drinkRows"></tbody>
+            </table>
+          </div>
+          <p class="small muted">once a drink has sold, its brand and flavour are locked and it can't be deleted, so past sales and reports stay right. price and warning level can always change.</p>
+        </div>
+
+        <div class="card stack">
+          <h3>stock history</h3>
+          <ul class="list small" id="stockHistory"></ul>
+          <p class="small muted">sales take stock off automatically. this list shows stock received, stock counts, new drinks, refunds and anything that hits 0.</p>
         </div>
       </section>
 
@@ -65,11 +151,9 @@
         <form id="settingsForm" class="card stack">
           <div class="settings-grid">
             <div class="field"><label for="sName">business name</label><input id="sName" maxlength="40"></div>
-            <div class="field"><label for="sPrice">patty price (dollars)</label><input id="sPrice" inputmode="decimal"></div>
             <div class="field"><label for="sMaxSelf">most patties for yourself per online order</label><input id="sMaxSelf" inputmode="numeric"></div>
             <div class="field"><label for="sMaxGift">most patties for the pool per online order</label><input id="sMaxGift" inputmode="numeric"></div>
             <div class="field"><label for="sMinutes">free codes last (minutes)</label><input id="sMinutes" inputmode="numeric"></div>
-            <div class="field"><label for="sDaily">free patties per phone per day (0 = no limit)</label><input id="sDaily" inputmode="numeric"></div>
             <div class="field"><label for="sPickup">pickup codes last (days)</label><input id="sPickup" inputmode="numeric"></div>
           </div>
           <label class="switch">booth open (people can claim free patties)<input type="checkbox" id="sOpen"></label>
@@ -105,7 +189,7 @@
 
           <fieldset class="choice-group">
             <legend>role</legend>
-            <div class="choice-grid four">
+            <div class="choice-grid three">
               <label class="choice">
                 <input type="radio" name="role" value="cashier" checked>
                 <span><b>cashier</b><span>redeems codes and records cash sales on the register</span></span>
@@ -117,10 +201,6 @@
               <label class="choice">
                 <input type="radio" name="role" value="developer">
                 <span><b>developer</b><span>admin, plus system checks, password help and sign-everyone-out. can't add or pause people</span></span>
-              </label>
-              <label class="choice">
-                <input type="radio" name="role" value="owner">
-                <span><b>owner</b><span>full control, including the team</span></span>
               </label>
             </div>
           </fieldset>
@@ -227,6 +307,7 @@
     </div>
   </main>
   <script src="/js/common.js?v=dev"></script>
+  <script src="/js/stock.js?v=dev"></script>
   <script src="/js/admin.js?v=dev"></script>
 </body>
 </html>

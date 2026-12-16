@@ -68,7 +68,7 @@ async function attachUser(req, res, next) {
     const id = hmac(token, 'sess');
     const [row] = await query(
       `SELECT s.id AS sid, TIMESTAMPDIFF(SECOND, s.last_seen, NOW()) AS idle_for, s.idle_seconds,
-              u.id, u.role, u.first_name, u.last_name, u.username, u.email, u.must_change_password
+              u.id, u.role, u.first_name, u.last_name, u.username, u.email, u.must_change_password, u.can_menu
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ? AND s.expires_at > NOW() AND u.active = 1`,
       [id],
@@ -84,6 +84,7 @@ async function attachUser(req, res, next) {
       username: row.username,
       email: row.email,
       mustChangePassword: Boolean(row.must_change_password),
+      canMenu: Boolean(row.can_menu),
       sid: row.sid,
     };
     next();

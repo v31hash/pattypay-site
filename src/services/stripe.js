@@ -1,12 +1,17 @@
+/* -----------------------------------------------------------------------
+  STRIPE
+  ------------------------------------------------------------------------ */
 // Stripe Checkout: card details are typed on Stripe's own page and never
-// reach this server. A restricted key with "Checkout Sessions: write" is
-// enough.
+// reach this server. A restricted key needs "Checkout Sessions: write",
+// plus "PaymentIntents: read" and "Charges: read" so Stripe's receipt
+// number can be saved on our receipt.
 const Stripe = require('stripe');
 const config = require('../config');
 const { query } = require('../db');
 const { HttpError } = require('../lib/util');
 const { getSettings } = require('../lib/settings');
 const { markOrderPaid, markOrderStatus, refundOrder } = require('./pool');
+const { orderDrinks } = require('./stock');
 
 const stripe = config.stripeSecretKey ? new Stripe(config.stripeSecretKey, { maxNetworkRetries: 2, timeout: 15000 }) : null;
 
@@ -17,15 +22,17 @@ function paymentMode() {
   return null;
 }
 
+/* ---------- CHECKOUT ---------- */
 async function createCheckout(order) {
   if (!stripe) throw new HttpError(503, 'Card payments are not set up yet.');
-  const item = (name, description, qty) => ({
+  const item = (name, description, qty, unitAmount = order.price_cents) => ({
     quantity: qty,
-    price_data: { currency: config.currency, unit_amount: order.price_cents, product_data: { name, description } },
+    price_data: { currency: config.currency, unit_amount: unitAmount, product_data: { name, description } },
   });
   const lineItems = [];
   if (order.self_qty > 0) lineItems.push(item('Patty for you', 'Pick it up at the booth with the code you get after paying.', order.self_qty));
   if (order.gift_qty > 0) lineItems.push(item('Gifted patty', 'Goes into the community pool for a stranger.', order.gift_qty));
+  for (const d of await orderDrinks(order.id)) lineItems.push(item(d.name, 'Picked up at the booth with your code.', d.qty, d.priceCents));
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
@@ -43,6 +50,29 @@ async function createCheckout(order) {
   return session.url;
 }
 
+/* ---------- STRIPE-RECEIPT ---------- */
+// Saves Stripe's receipt number and link on our receipt. Stripe numbers a
+// receipt once it emails it, which can be a moment after the payment, so
+// this runs again from the charge.updated event and when the receipt is
+// opened on the dashboard.
+async function saveStripeReceipt(orderId, paymentIntentId) {
+  if (!stripe || !paymentIntentId) return;
+  const pi = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
+  const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+  if (charge) await saveFromCharge(charge, orderId);
+}
+
+function saveFromCharge(charge, orderId) {
+  if (!charge.receipt_number && !charge.receipt_url) return null;
+  return query(
+    `UPDATE orders SET stripe_receipt_no = COALESCE(?, stripe_receipt_no), stripe_receipt_url = COALESCE(?, stripe_receipt_url),
+                       email = COALESCE(email, ?)
+      WHERE ${orderId ? 'id' : 'stripe_payment_intent'} = ?`,
+    [charge.receipt_number || null, charge.receipt_url || null, charge.receipt_email || charge.billing_details?.email || null, orderId || charge.payment_intent],
+  );
+}
+
+/* ---------- WEBHOOK ---------- */
 const orderById = async (id) => (id ? (await query('SELECT * FROM orders WHERE id = ?', [id]))[0] : null);
 const orderByPi = async (pi) => (pi ? (await query('SELECT * FROM orders WHERE stripe_payment_intent = ?', [pi]))[0] : null);
 
@@ -90,6 +120,16 @@ async function handle(event) {
       }
       const s = await getSettings();
       await markOrderPaid(order.id, { paymentIntent: obj.payment_intent, pickupDays: s.pickupDays });
+      const buyer = obj.customer_details?.email;
+      if (buyer) await query('UPDATE orders SET email = COALESCE(email, ?) WHERE id = ?', [String(buyer).toLowerCase().slice(0, 254), order.id]);
+      // Not needed for the sale to count: it runs after the reply, so a slow
+      // call or a missing key permission never holds up the webhook.
+      setImmediate(() => saveStripeReceipt(order.id, obj.payment_intent).catch((err) => console.warn('stripe receipt not saved yet:', err.message)));
+      return;
+    }
+    case 'charge.succeeded':
+    case 'charge.updated': {
+      if (obj.payment_intent) await saveFromCharge(obj);
       return;
     }
     case 'checkout.session.async_payment_failed': {
@@ -116,4 +156,4 @@ async function handle(event) {
   }
 }
 
-module.exports = { paymentMode, createCheckout, webhook };
+module.exports = { paymentMode, createCheckout, webhook, saveStripeReceipt };

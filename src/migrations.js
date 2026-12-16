@@ -158,6 +158,78 @@ const STEPS = [
       `ALTER TABLE users ADD COLUMN deleted_at DATETIME NULL AFTER active`,
     ],
   },
+  {
+    name: '004_drinks_and_stock',
+    sql: [
+      // Patty stock at the booth. NULL = not counted yet, so nothing shows
+      // sold out until the first stock count.
+      `ALTER TABLE pool ADD COLUMN stock INT NULL`,
+      `ALTER TABLE pool ADD COLUMN stock_warn INT NOT NULL DEFAULT 20`,
+      `CREATE TABLE drinks (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        brand VARCHAR(40) NOT NULL,
+        flavour VARCHAR(60) NOT NULL,
+        price_cents INT NOT NULL,
+        stock INT NOT NULL DEFAULT 0,
+        warn_at INT NOT NULL DEFAULT 6,
+        on_sale TINYINT(1) NOT NULL DEFAULT 1,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY drinks_name (brand, flavour)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      // What each order bought, at the price it was sold for.
+      `CREATE TABLE order_drinks (
+        order_id CHAR(36) NOT NULL,
+        drink_id INT NOT NULL,
+        qty INT NOT NULL,
+        price_cents INT NOT NULL,
+        PRIMARY KEY (order_id, drink_id),
+        INDEX (drink_id)
+      ) ENGINE=InnoDB`,
+      // Every stock change: received, counted, sold, handed over, refunded.
+      `CREATE TABLE stock_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        drink_id INT NULL,
+        kind VARCHAR(12) NOT NULL,
+        delta INT NOT NULL,
+        after INT NOT NULL,
+        note VARCHAR(200) NULL,
+        actor_id INT NULL,
+        testing TINYINT(1) NOT NULL DEFAULT 0,
+        INDEX (at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      // The owner can let an admin or developer change menu & stock.
+      `ALTER TABLE users ADD COLUMN can_menu TINYINT(1) NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    name: '005_receipts_and_free_limits',
+    sql: [
+      // Every paid order gets a receipt number (shown as R-1001, R-1002...).
+      `ALTER TABLE orders ADD COLUMN receipt_no INT NULL UNIQUE AFTER id`,
+      // Cash: the email the customer gave for a receipt (optional).
+      // Online: the email they typed on Stripe's page.
+      `ALTER TABLE orders ADD COLUMN email VARCHAR(254) NULL`,
+      `ALTER TABLE orders ADD COLUMN receipt_sent_at DATETIME NULL`,
+      // Stripe's own receipt, so it can be looked up from ours.
+      `ALTER TABLE orders ADD COLUMN stripe_receipt_no VARCHAR(40) NULL`,
+      `ALTER TABLE orders ADD COLUMN stripe_receipt_url VARCHAR(500) NULL`,
+      `ALTER TABLE orders ADD INDEX orders_stripe_receipt (stripe_receipt_no)`,
+      // Number the orders already paid, oldest first.
+      `SELECT @n := COALESCE(MAX(receipt_no), 1000) FROM orders`,
+      `UPDATE orders SET receipt_no = (@n := @n + 1)
+        WHERE receipt_no IS NULL AND paid_at IS NOT NULL ORDER BY paid_at, created_at`,
+      // Free patties: who got it (one per email a day), which gifted
+      // patty it came from, and who sent it when staff emailed the code.
+      `ALTER TABLE vouchers ADD COLUMN email VARCHAR(254) NULL`,
+      `ALTER TABLE vouchers ADD COLUMN gift_order_id CHAR(36) NULL`,
+      `ALTER TABLE vouchers ADD COLUMN issued_by INT NULL`,
+      `ALTER TABLE vouchers ADD INDEX vouchers_email (email, created_at)`,
+      `ALTER TABLE vouchers ADD INDEX vouchers_gift (gift_order_id)`,
+      // The per-phone limit is always on now, so its setting goes.
+      `DELETE FROM settings WHERE name = 'perDeviceDaily'`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

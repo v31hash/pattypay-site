@@ -11,7 +11,6 @@ const DEFAULTS = {
   maxSelfQty: 10,
   maxGiftQty: 20,
   voucherMinutes: 15,
-  perDeviceDaily: 0, // 0 = no daily limit per phone
   pickupDays: 30,
 };
 
@@ -28,7 +27,6 @@ const RULES = {
   maxSelfQty: (v) => intIn(v, 1, 50),
   maxGiftQty: (v) => intIn(v, 1, 100),
   voucherMinutes: (v) => intIn(v, 2, 120),
-  perDeviceDaily: (v) => intIn(v, 0, 20),
   pickupDays: (v) => intIn(v, 1, 365),
 };
 function intIn(v, min, max) {

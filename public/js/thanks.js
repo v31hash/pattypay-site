@@ -1,5 +1,10 @@
+/* -----------------------------------------------------------------------
+  THANKS-PAGE
+  ------------------------------------------------------------------------ */
 (function () {
-  const { $, api, plural, confetti } = PP;
+  'use strict';
+
+  const { $, el, api, money, plural, confetti } = PP;
   const id = new URLSearchParams(location.search).get('o');
   let tries = 0;
   let celebrated = false;
@@ -8,6 +13,19 @@
     for (const s of ['waiting', 'done', 'problem']) $(`#${s}`).classList.toggle('hidden', s !== which);
   }
 
+  /* ---------- RECEIPT ---------- */
+  function renderReceipt(o) {
+    if (!o.receipt) return;
+    $('#rNo').textContent = o.receipt;
+    $('#rWhen').textContent = new Date(o.paidAt).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    $('#rLines').replaceChildren(
+      ...o.lines.map((l) => el('div', { class: 'receipt-line' }, el('span', { text: l.label }), el('span', { text: money(l.cents, o.currency) }))),
+      el('div', { class: 'receipt-line total' }, el('span', { text: 'total' }), el('span', { text: money(o.amountCents, o.currency) })),
+    );
+    $('#receipt').classList.remove('hidden');
+  }
+
+  /* ---------- PAYMENT-CHECK ---------- */
   async function check() {
     tries++;
     let o;
@@ -33,6 +51,7 @@
     }
 
     show('done');
+    renderReceipt(o);
     if (o.giftQty) {
       $('#giftLine').textContent = `${plural(o.giftQty, 'patty is', 'patties are')} now waiting, warm, for a stranger.`;
       $('#giftLine').classList.remove('hidden');
@@ -42,8 +61,8 @@
     if (o.pickup) {
       $('#pickupBox').classList.remove('hidden');
       $('#pickupCode').textContent = o.pickup.code;
-      $('#pickupLine').textContent =
-        o.pickup.status === 'redeemed' ? 'already picked up. enjoy!' : `${plural(o.pickup.qty, 'patty', 'patties')} for you.`;
+      const things = [o.pickup.qty ? plural(o.pickup.qty, 'patty', 'patties') : '', ...(o.drinks || []).map((d) => `${d.qty} ${d.name}`)].filter(Boolean);
+      $('#pickupLine').textContent = o.pickup.status === 'redeemed' ? 'already picked up. enjoy!' : `${things.join(' + ')} for you.`;
       $('#pickupUntil').textContent = new Date(o.pickup.expiresAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
     }
     if (!celebrated && o.giftQty) {

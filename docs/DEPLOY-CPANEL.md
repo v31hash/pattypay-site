@@ -98,7 +98,7 @@ Sign in at `/admin`. The **Today** tab shows **setup** notes:
   behind Cloudflare's proxy, the address you see should be your own public IP.
 - When it shows your public IP, you're set.
 
-## 7. Set up email (invites and password resets)
+## 7. Set up email (invites, password resets, receipts, free codes)
 
 1. cPanel → **Email Accounts** → **Create**: `no-reply@pattypay.ca` with a generated
    password. Save the password.
@@ -117,19 +117,24 @@ Sign in at `/admin`. The **Today** tab shows **setup** notes:
 4. Restart, then **Dashboard → System → send me a test email**.
 
 Until this is done, invites and reset links still work: the dashboard shows the link
-to copy and send yourself.
+to copy and send yourself. Cash receipts and the register's **free patty for someone**
+are hidden until email works. (When testing on your own computer, those emails are
+printed in the terminal instead of sent.)
 
 ## 8. Connect Stripe
 
 1. Stripe → **Developers → API keys** → create a **restricted key** with
-   **Checkout Sessions: Write**. Add it as `STRIPE_SECRET_KEY`.
+   **Checkout Sessions: Write**, **PaymentIntents: Read** and **Charges: Read** (the
+   last two let the app save Stripe's receipt number). Add it as `STRIPE_SECRET_KEY`.
 2. Stripe → **Developers → Webhooks** → **Add endpoint**:
    - URL: `https://pattypay.example.com/api/stripe/webhook`
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `checkout.session.expired`,
-     `charge.refunded`, `charge.dispute.created`
+     `charge.refunded`, `charge.dispute.created`, `charge.updated`
    - Copy the signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
 3. Restart the app. In **Dashboard → Settings**, turn on **online orders**.
+4. Stripe → **Settings → Customer emails** → turn on **Successful payments**, so buyers
+   get Stripe's receipt by email (live mode only: Stripe doesn't email test receipts).
 
 Start with test keys (`rk_test_…`) and pay with card `4242 4242 4242 4242`. Swap to
 live keys and a live webhook when the client is ready.

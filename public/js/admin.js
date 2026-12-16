@@ -1,4 +1,9 @@
+/* -----------------------------------------------------------------------
+  DASHBOARD
+  ------------------------------------------------------------------------ */
 (function () {
+  'use strict';
+
   const { $, el, api, money, toast, poll, dateTime, activityLine } = PP;
   let me = null;
   let can = {};
@@ -7,10 +12,10 @@
   let inviteDays = 3;
   let menu = null;
   let account = null;
-  const TABS = ['today', 'orders', 'settings', 'pool', 'team', 'system', 'account'];
+  const TABS = ['today', 'receipts', 'stock', 'settings', 'pool', 'team', 'system', 'account'];
 
-  // ---------------------------------------------------------------- tabs
-  // The tab is kept in the address (/admin#orders), so the menu, the back
+  /* ---------- TABS ---------- */
+  // The tab is kept in the address (/admin#receipts), so the menu, the back
   // button and bookmarks open the right one.
   for (const b of document.querySelectorAll('#tabs button')) {
     b.addEventListener('click', () => {
@@ -20,24 +25,26 @@
   }
   window.addEventListener('hashchange', () => showTab(tabFromHash()));
   function tabFromHash() {
-    const name = location.hash.slice(1);
+    const name = location.hash.slice(1) === 'orders' ? 'receipts' : location.hash.slice(1); // the old name
     const tab = document.querySelector(`#tabs button[data-tab="${TABS.includes(name) ? name : 'today'}"]`);
     return tab && !tab.classList.contains('hidden') ? tab.dataset.tab : 'today';
   }
   function showTab(name) {
-    if (menu) menu.setCurrent(name);
+    if (menu) menu.setCurrent(name === 'account' ? 'account' : 'admin');
     for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
     for (const p of document.querySelectorAll('[data-panel]')) p.classList.toggle('hidden', p.dataset.panel !== name);
+    if (name === 'receipts') loadReceipts().catch((err) => toast(err.message, 'bad'));
     if (name === 'team') loadTeam().catch((err) => toast(err.message, 'bad'));
     if (name === 'system') loadSystem().catch((err) => toast(err.message, 'bad'));
     if (name === 'account' && account) account.fill(me);
+    if (name === 'stock') PPStock.load(me).catch((err) => toast(err.message, 'bad'));
   }
   // Hide what this role can't use (the server checks again on every call).
   function applyAbilities() {
     for (const node of document.querySelectorAll('[data-can]')) node.classList.toggle('hidden', !can[node.dataset.can]);
   }
 
-  // ---------------------------------------------------------------- today
+  /* ---------- TODAY ---------- */
   function render(d) {
     me = { ...me, ...d.me };
     can = d.can;
@@ -52,6 +59,7 @@
 
     const hints = [];
     if (!d.me.email) hints.push('add your email under account, so you can get password reset links.');
+    if (d.lowStock && d.lowStock.length) hints.push(`low stock: ${d.lowStock.join(', ')}. see menu & stock.`);
     if (d.paymentsReady && !d.settings.onlinePayments) hints.push('stripe is connected. turn on online orders in settings when you are ready.');
     if (!d.paymentsReady && can.system) hints.push('online orders need stripe keys. see the system tab.');
     $('#hints').classList.toggle('hidden', !hints.length);
@@ -59,31 +67,14 @@
 
     $('#activity').replaceChildren(...d.activity.map((a) => el('li', {}, el('span', { text: activityLine(a, cur) }), el('span', { class: 'muted', text: dateTime(a.at) }))));
 
-    $('#orders').replaceChildren(
-      ...d.orders.map((o) =>
-        el(
-          'tr',
-          {},
-          el('td', { text: dateTime(o.paid_at || o.created_at) }),
-          el('td', { text: o.channel === 'online' ? 'online' : 'cash' }),
-          el('td', { text: String(o.self_qty) }),
-          el('td', { text: String(o.gift_qty) }),
-          el('td', { text: money(o.amount_cents, cur) }),
-          el('td', { text: o.status }),
-          el('td', { text: o.recorded_by || '' }),
-        ),
-      ),
-    );
     if (!formDirty) fillSettings(d.settings);
   }
 
   function fillSettings(s) {
     $('#sName').value = s.businessName;
-    $('#sPrice').value = (s.priceCents / 100).toFixed(2);
     $('#sMaxSelf').value = s.maxSelfQty;
     $('#sMaxGift').value = s.maxGiftQty;
     $('#sMinutes').value = s.voucherMinutes;
-    $('#sDaily').value = s.perDeviceDaily;
     $('#sPickup').value = s.pickupDays;
     $('#sOpen').checked = s.boothOpen;
     $('#sOnline').checked = s.onlinePayments;
@@ -93,22 +84,145 @@
     render(await api('/api/admin/overview'));
   }
 
-  // ---------------------------------------------------------------- settings
+  /* ---------- RECEIPTS ---------- */
+  let receiptOpen = null; // receipt number shown in full
+
+  async function loadReceipts() {
+    const q = $('#receiptQuery').value.trim();
+    const d = await api(`/api/admin/receipts${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const rows = [];
+    for (const r of d.receipts) {
+      const open = r.no === receiptOpen;
+      rows.push(
+        el(
+          'tr',
+          { class: open ? 'open' : '' },
+          el('td', {}, el('span', { class: 'mono rno', text: r.receipt })),
+          el('td', { text: dateTime(r.paidAt) }),
+          el('td', { text: r.channel === 'online' ? 'online' : `cash${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
+          el('td', { text: r.what }),
+          el('td', {}, el('b', { text: money(r.amountCents, d.currency) }), r.status === 'refunded' ? el('span', { class: 'pill ref', text: 'refunded' }) : null),
+          el('td', {}, ...giftPills(r)),
+          el('td', {}, el('button', { type: 'button', class: 'btn small', text: open ? 'close' : 'view', onclick: () => toggleReceipt(r.no) })),
+        ),
+      );
+      if (open) rows.push(el('tr', { class: 'receipt-detail-row' }, el('td', { colspan: '7', id: 'receiptDetail' }, el('p', { class: 'small muted', text: 'loading…' }))));
+    }
+    if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: '7', class: 'muted', text: q ? `no receipt matches "${q}".` : 'no sales yet.' })));
+    $('#receipts').replaceChildren(...rows);
+    if (receiptOpen && $('#receiptDetail')) showReceipt(receiptOpen).catch((err) => toast(err.message, 'bad'));
+  }
+
+  function giftPills(r) {
+    if (!r.giftQty) return [el('span', { class: 'small muted', text: 'no gifts' })];
+    const g = r.gifts;
+    return [
+      g.given ? el('span', { class: 'pill give', text: `${g.given} given` }) : null,
+      g.held ? el('span', { class: 'pill wait', text: `${g.held} held` }) : null,
+      g.waiting ? el('span', { class: 'pill wait', text: `${g.waiting} waiting` }) : null,
+      g.takenBack ? el('span', { class: 'pill ref', text: `${g.takenBack} taken back` }) : null,
+    ].filter(Boolean);
+  }
+
+  function toggleReceipt(no) {
+    receiptOpen = receiptOpen === no ? null : no;
+    loadReceipts().catch((err) => toast(err.message, 'bad'));
+  }
+
+  // One receipt in full, and where each gifted patty went.
+  async function showReceipt(no) {
+    const r = await api(`/api/admin/receipts/${no}`);
+    const cur = r.currency;
+    const meta = [];
+    if (r.channel === 'online') {
+      meta.push(el('b', { text: 'paid by card through stripe' }));
+      meta.push(el('span', {}, 'stripe receipt number: ', r.stripe.receiptNo ? el('span', { class: 'mono', text: r.stripe.receiptNo }) : 'not given by stripe yet'));
+      const link = r.stripe.url ? el('a', { href: r.stripe.url, target: '_blank', rel: 'noopener', text: "view stripe's receipt ↗" }) : null;
+      meta.push(el('span', {}, link, link && r.email ? ' · ' : '', r.email ? `emailed by stripe to ${r.email}` : ''));
+      if (r.pickup) {
+        const p = r.pickup;
+        const status = p.status === 'redeemed' ? `picked up ${dateTime(p.at)}${p.by ? ` by ${p.by.split(' ')[0]}` : ''}` : p.status === 'pending' ? `not picked up yet · good until ${dateTime(p.until)}` : p.status;
+        meta.push(el('span', {}, 'pickup code ', el('span', { class: 'mono', text: p.code }), ` · ${status}`));
+      }
+    } else {
+      meta.push(el('b', { text: `paid in cash${r.cashier ? ` · ${r.cashier}` : ''}` }));
+      meta.push(el('span', { text: !r.email ? 'no receipt email' : r.receiptSentAt ? `receipt emailed to ${r.email}` : `receipt email to ${r.email} didn't send` }));
+    }
+    if (r.status === 'refunded') meta.push(el('span', { class: 'bad-text', text: `refunded ${dateTime(r.refundedAt)}` }));
+
+    const left = el(
+      'div',
+      { class: 'stack' },
+      el('div', { class: 'receipt-head' }, el('b', {}, 'receipt ', el('span', { class: 'mono rno', text: r.receipt })), el('span', { class: 'small muted', text: dateTime(r.paidAt) })),
+      el(
+        'div',
+        {},
+        ...r.lines.map((l) => el('div', { class: 'receipt-line' }, el('span', { text: l.label }), el('span', { text: money(l.cents, cur) }))),
+        el('div', { class: 'receipt-line total' }, el('span', { text: 'total' }), el('span', { text: money(r.amountCents, cur) })),
+      ),
+      el('div', { class: 'receipt-meta small' }, ...meta),
+    );
+
+    const right = r.gifts.length
+      ? el(
+          'div',
+          { class: 'stack' },
+          el('b', { class: 'display', text: `where the ${r.gifts.length === 1 ? 'gifted patty' : `${r.gifts.length} gifted patties`} went` }),
+          el('ul', { class: 'gift-trail' }, ...r.gifts.map(giftLine)),
+          el('p', { class: 'small muted', text: 'gifts are given out in the order they were bought, so each free patty links to exactly one receipt.' }),
+        )
+      : el('p', { class: 'small muted', text: 'no gifts on this receipt.' });
+
+    const box = $('#receiptDetail');
+    if (box) box.replaceChildren(el('div', { class: 'receipt-detail' }, left, right));
+  }
+
+  function giftLine(g) {
+    const who = (x) => (x ? x.split(' ')[0] : null);
+    const titles = { given: 'given out', held: 'held by an open free code', waiting: 'waiting in the pool', 'taken back': 'taken back by the refund' };
+    let text = '';
+    if (g.state === 'given') {
+      text = [`free code ${g.code}`, g.email ? `claimed by ${g.email}` : null, dateTime(g.at), g.by ? `handed over by ${who(g.by)}` : null, g.sentBy ? `code emailed by ${who(g.sentBy)}` : null]
+        .filter(Boolean)
+        .join(' · ');
+    } else if (g.state === 'held') {
+      text = [`free code ${g.code}`, g.email ? `claimed by ${g.email}` : null, `good until ${dateTime(g.until)}`, g.sentBy ? `code emailed by ${who(g.sentBy)}` : null].filter(Boolean).join(' · ');
+    } else if (g.state === 'waiting') {
+      text = 'it goes to the next free claim once the earlier gifts are given out.';
+    } else {
+      text = 'it came out of the pool when the order was refunded.';
+    }
+    return el(
+      'li',
+      {},
+      el('span', { class: `dot ${g.state === 'given' ? 'given' : g.state === 'taken back' ? 'gone' : ''}` }),
+      el('span', {}, el('b', { text: `${g.n} patty · ${titles[g.state]}` }), el('br'), el('span', { class: 'small muted', text })),
+    );
+  }
+
+  let searchTimer;
+  $('#receiptQuery').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadReceipts().catch((err) => toast(err.message, 'bad')), 300);
+  });
+  $('#receiptSearch').addEventListener('submit', (e) => {
+    e.preventDefault();
+    loadReceipts().catch((err) => toast(err.message, 'bad'));
+  });
+
+  /* ---------- SETTINGS ---------- */
   $('#settingsForm').addEventListener('input', () => (formDirty = true));
   $('#settingsForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const price = Math.round(parseFloat(String($('#sPrice').value).replace(/[^0-9.]/g, '')) * 100);
     const num = (id) => Number($(id).value);
     try {
       await api('/api/admin/settings', {
         method: 'PATCH',
         body: {
           businessName: $('#sName').value,
-          priceCents: price,
           maxSelfQty: num('#sMaxSelf'),
           maxGiftQty: num('#sMaxGift'),
           voucherMinutes: num('#sMinutes'),
-          perDeviceDaily: num('#sDaily'),
           pickupDays: num('#sPickup'),
           boothOpen: $('#sOpen').checked,
           onlinePayments: $('#sOnline').checked,
@@ -122,7 +236,7 @@
     }
   });
 
-  // ---------------------------------------------------------------- pool
+  /* ---------- POOL ---------- */
   $('#adjustForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const patties = Number($('#aQty').value);
@@ -138,7 +252,7 @@
     }
   });
 
-  // ---------------------------------------------------------------- team
+  /* ---------- TEAM ---------- */
   const ROLE_ORDER = ['owner', 'developer', 'admin', 'cashier'];
   const nameOf = (u) => [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username;
 
@@ -249,12 +363,40 @@
           editForm.append(
             el('div', { class: 'edit-grid' }, f1.wrap, f2.wrap, f3.wrap),
             el('p', { class: 'small muted', text: "username and role aren't changed here. a changed email is used for their next password reset link." }),
-            el('div', { class: 'row' }, el('button', { class: 'btn small ink', type: 'submit', text: 'save' }), smallBtn('cancel', () => editForm.classList.add('hidden'))),
           );
+          // Privileges: admins and developers can be allowed to change menu & stock.
+          let privilege = null;
+          if (u.role === 'admin' || u.role === 'developer') {
+            privilege = el('input', { type: 'checkbox', class: 'switch-input', checked: u.canMenu, 'aria-describedby': `priv${u.id}` });
+            editForm.append(
+              el('b', { class: 'panel-title', text: 'privileges' }),
+              el(
+                'label',
+                { class: 'privilege' },
+                privilege,
+                el(
+                  'span',
+                  {},
+                  el('b', { text: 'menu & stock' }),
+                  el('span', {
+                    class: 'small muted block',
+                    id: `priv${u.id}`,
+                    text:
+                      u.role === 'developer'
+                        ? "for testing: lets your developer try out drinks, prices and stock. changes are real and marked testing in stock history. stays on until you turn it off."
+                        : `add and edit drinks, change prices, update patty and drink stock. without it, ${u.firstName || 'they'} can see menu & stock but can't change anything.`,
+                  }),
+                ),
+              ),
+            );
+          }
+          editForm.append(el('div', { class: 'row' }, el('button', { class: 'btn small ink', type: 'submit', text: 'save' }), smallBtn('cancel', () => editForm.classList.add('hidden'))));
           editForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             try {
-              await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { firstName: f1.input.value, lastName: f2.input.value, email: f3.input.value } });
+              const body = { firstName: f1.input.value, lastName: f2.input.value, email: f3.input.value };
+              if (privilege) body.canMenu = privilege.checked;
+              await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body });
               toast('saved.', 'good');
               loadTeam();
             } catch (err) {
@@ -270,7 +412,9 @@
           actions.append(lockedBtn('edit'));
         }
         if (can.teamManage && !u.you) {
-          const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...ROLE_ORDER.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
+          // There is one owner, so "owner" is only offered on an owner's row (to step them down).
+          const roles = ROLE_ORDER.filter((r) => r !== 'owner' || u.role === 'owner');
+          const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...roles.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
           sel.addEventListener('change', async () => {
             if (!confirm(`Make ${nameOf(u)} ${/^[aeiou]/.test(sel.value) ? 'an' : 'a'} ${sel.value}? They'll be signed out and sign in again with the new access.`)) {
               sel.value = u.role;
@@ -323,6 +467,16 @@
         }
         const details = [u.email || 'no email yet', `username: ${u.username}`];
         if (u.mustChangePassword && can.teamSeeAll) details.push('starting password not changed yet');
+        // Menu & stock privilege, shown on admin and developer rows.
+        let privLine = null;
+        if (can.teamSeeAll) {
+          if (u.role === 'owner') privLine = el('span', { class: 'priv-line ok', text: 'menu & stock: always, as owner' });
+          else if (u.role === 'admin' || u.role === 'developer') {
+            privLine = u.canMenu
+              ? el('span', { class: `priv-line ${u.role === 'developer' ? 'test' : 'ok'}`, text: `menu & stock: can edit${u.role === 'developer' ? ' (testing)' : ''}` })
+              : el('span', { class: 'priv-line', text: 'menu & stock: view only' });
+          }
+        }
         return el(
           'li',
           { class: 'wrap-actions' },
@@ -332,6 +486,7 @@
             el('b', { text: nameOf(u) }),
             ` · ${u.role}${u.you ? youNote() : ''}${u.active ? '' : ' · paused'}`,
             el('span', { class: 'small muted block', text: details.join(' · ') }),
+            privLine,
           ),
           actions,
           editForm,
@@ -436,7 +591,7 @@
     location.reload();
   });
 
-  // ---------------------------------------------------------------- system
+  /* ---------- SYSTEM ---------- */
   async function loadSystem() {
     const s = await api('/api/admin/system');
     const p = s.payments;
@@ -447,7 +602,7 @@
       ['stripe webhook', p.webhookConfigured ? p.webhookUrl : 'STRIPE_WEBHOOK_SECRET is missing'],
       ['last webhook received', p.lastWebhook ? `${p.lastWebhook.type} · ${dateTime(p.lastWebhook.received_at)}` : 'none yet'],
       ['last online order', p.lastOnlineOrderAt ? dateTime(p.lastOnlineOrderAt) : 'none yet'],
-      ['your address, as the server sees it', `${s.visitor.yourIp}${s.visitor.looksLocal ? ' (problem: check TRUST_PROXY)' : ' (good)'}`],
+      ['your address, as the server sees it', `${s.visitor.yourIp}${!s.visitor.looksLocal ? ' (good)' : s.app.env === 'production' ? ' (problem: check TRUST_PROXY)' : ' (this computer: fine when testing locally)'}`],
     ];
     $('#sysFacts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
     $('#sysEmail').textContent = s.email.configured
@@ -470,7 +625,7 @@
     loadSystem().catch(() => {});
   });
 
-  // ---------------------------------------------------------------- start
+  /* ---------- START ---------- */
   async function boot() {
     const user = await PP.signedIn();
     // Cashiers don't have the dashboard: the register is their page.
@@ -479,7 +634,7 @@
     can = user.can;
     applyAbilities();
     $('#who').textContent = `${user.name} · ${user.role}`;
-    menu = PP.menu(user, 'today');
+    menu = PP.menu(user, 'admin');
     account = PP.accountForms(user, (fresh) => {
       me = { ...me, ...fresh };
       $('#who').textContent = `${fresh.name} · ${fresh.role}`;

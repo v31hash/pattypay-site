@@ -106,6 +106,27 @@ function dayStartUtc(tz = config.timezone, now = new Date()) {
   return new Date(midnight).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+// The next midnight in the booth's time zone (when today ends), same format.
+function dayEndUtc(tz = config.timezone, now = new Date()) {
+  const start = new Date(`${dayStartUtc(tz, now).replace(' ', 'T')}Z`);
+  return dayStartUtc(tz, new Date(start.getTime() + 36 * 3600 * 1000));
+}
+
+// A trimmed, lower-case email, or null when empty and not required.
+// Throws a friendly 400 when it doesn't look like an email.
+function cleanEmail(value, { required = false, label = 'Email' } = {}) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (!email) {
+    if (required) throw new HttpError(400, `${label} is needed.`);
+    return null;
+  }
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, `${label} doesn't look right.`);
+  return email;
+}
+
+// sam@example.com -> s***@example.com (staff never see a full free-patty email).
+const maskEmail = (email) => (email ? String(email).replace(/^(.)[^@]*/, '$1***') : null);
+
 // Whole number between min and max, or throws a friendly 400.
 function int(value, min, max, label) {
   const n = Number(value ?? 0);
@@ -113,4 +134,4 @@ function int(value, min, max, label) {
   return n;
 }
 
-module.exports = { HttpError, hmac, randomToken, randomCode, hashPassword, verifyPassword, DUMMY_HASH, clientIp, ipHash, rateLimit, sameOrigin, dayStartUtc, int };
+module.exports = { HttpError, hmac, randomToken, randomCode, hashPassword, verifyPassword, DUMMY_HASH, clientIp, ipHash, rateLimit, sameOrigin, dayStartUtc, dayEndUtc, cleanEmail, maskEmail, int };

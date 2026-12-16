@@ -1,0 +1,367 @@
+// Drinks, and the stock count of patties and drinks at the booth.
+//
+// Patty stock lives on the pool row (pool.stock), so it is locked together
+// with the pool. NULL means "not counted yet": nothing shows sold out until
+// the first stock count. Drink stock lives on each drink row.
+//
+// Stock goes down by itself:
+//   patties: when one is handed over (cash sale for the customer, a free
+//            code or a pickup code redeemed at the register)
+//   drinks:  when they are paid for (cash sale, or an online order)
+// A full refund of an online order puts its drinks back if they were not
+// picked up yet. Stock never goes below 0.
+const { query, tx } = require('../db');
+const { HttpError } = require('../lib/util');
+
+const MAX_DRINK_QTY = 10; // of one drink, per order
+const MAX_STOCK = 100000;
+const drinkName = (d) => `${d.brand} ${d.flavour}`;
+
+function log(q, row) {
+  return q('INSERT INTO stock_log (drink_id, kind, delta, after, note, actor_id, testing) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+    row.drinkId || null,
+    row.kind,
+    row.delta,
+    row.after,
+    row.note ? String(row.note).slice(0, 200) : null,
+    row.actorId || null,
+    row.testing ? 1 : 0,
+  ]);
+}
+
+// A developer's changes are for testing, and marked so in stock history.
+const isTesting = (actor) => Boolean(actor) && actor.role === 'developer';
+
+function wholeNumber(v, label, min, max) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${label} must be a whole number from ${min} to ${max}.`);
+  return n;
+}
+
+function cleanText(v, label, max) {
+  const s = String(v ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) throw new HttpError(400, `Enter the ${label}.`);
+  if (s.length > max) throw new HttpError(400, `The ${label} can be at most ${max} characters.`);
+  return s;
+}
+
+// ---------------------------------------------------------------- customers and the register
+
+const drinkView = (d) => ({
+  id: d.id,
+  brand: d.brand,
+  flavour: d.flavour,
+  priceCents: d.price_cents,
+  stock: d.stock,
+  soldOut: d.stock <= 0,
+  // "only 6 left" once a drink reaches its warning level
+  left: d.stock > 0 && d.stock <= d.warn_at ? d.stock : null,
+});
+
+async function drinksForSale() {
+  const rows = await query('SELECT * FROM drinks WHERE on_sale = 1 ORDER BY brand, flavour');
+  return rows.map(drinkView);
+}
+
+async function pattyStock(q = query) {
+  const [p] = await q('SELECT stock, stock_warn FROM pool WHERE id = 1');
+  return { stock: p.stock, warn: p.stock_warn, tracked: p.stock !== null, soldOut: p.stock !== null && p.stock <= 0 };
+}
+
+// Patties that can still be sold: the stock count, less the patties already
+// owed (waiting in the pool for free claims, and online pickups not
+// collected yet). null = stock not counted yet, so no limit.
+async function pattiesLeft(q = query) {
+  const [r] = await q(
+    `SELECT p.stock, p.patties,
+            (SELECT COALESCE(SUM(qty), 0) FROM vouchers WHERE kind = 'pickup' AND status = 'pending' AND expires_at > NOW()) AS pickups
+       FROM pool p WHERE p.id = 1`,
+  );
+  if (r.stock === null) return null;
+  return Math.max(0, r.stock - r.patties - Number(r.pickups));
+}
+
+// Throws if an order would sell more patties than are left.
+async function assertPattiesLeft(n, q = query) {
+  if (n <= 0) return;
+  const left = await pattiesLeft(q);
+  if (left === null || n <= left) return;
+  throw new HttpError(409, left <= 0 ? 'Patties are sold out right now.' : `Only ${left} ${left === 1 ? 'patty' : 'patties'} left right now.`, { pattiesLeft: left });
+}
+
+// Reads the drinks in a request ([{ id, qty }]) and prices them from the
+// database: the phone only says which and how many. Checks each one is on
+// sale and in stock.
+async function priceDrinks(items, q = query) {
+  if (items === undefined || items === null) return [];
+  if (!Array.isArray(items) || items.length > 30) throw new HttpError(400, 'Bad drinks list.');
+  const want = new Map();
+  for (const it of items) {
+    const id = Number(it && it.id);
+    if (!Number.isInteger(id) || id < 1) throw new HttpError(400, 'Bad drinks list.');
+    want.set(id, (want.get(id) || 0) + wholeNumber(it.qty, 'A drink quantity', 0, MAX_DRINK_QTY));
+  }
+  for (const [id, n] of want) if (!n) want.delete(id);
+  if (!want.size) return [];
+  const rows = await q(`SELECT * FROM drinks WHERE id IN (${[...want.keys()].map(() => '?').join(', ')})`, [...want.keys()]);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out = [];
+  for (const [id, qty] of want) {
+    const d = byId.get(id);
+    if (!d) throw new HttpError(409, "One of those drinks isn't on the menu any more. Refresh and try again.");
+    if (qty > MAX_DRINK_QTY) throw new HttpError(400, `At most ${MAX_DRINK_QTY} of one drink per order.`);
+    if (!d.on_sale) throw new HttpError(409, `${drinkName(d)} isn't on sale right now.`);
+    if (d.stock < qty) throw new HttpError(409, d.stock <= 0 ? `${drinkName(d)} is sold out.` : `Only ${d.stock} ${drinkName(d)} left.`);
+    out.push({ id, qty, priceCents: d.price_cents, name: drinkName(d) });
+  }
+  return out;
+}
+
+// What an order bought, for the thanks page and the register.
+async function orderDrinks(orderId, q = query) {
+  const rows = await q(
+    `SELECT od.qty, od.price_cents, d.brand, d.flavour FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+      WHERE od.order_id = ? ORDER BY d.brand, d.flavour`,
+    [orderId],
+  );
+  return rows.map((r) => ({ name: drinkName(r), qty: r.qty, priceCents: r.price_cents }));
+}
+
+// Takes an order's drinks out of stock (inside the payment transaction).
+async function takeDrinks(q, orderId, { actorId, note }) {
+  const rows = await q(
+    `SELECT od.drink_id, od.qty, d.stock FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+      WHERE od.order_id = ? FOR UPDATE`,
+    [orderId],
+  );
+  for (const r of rows) {
+    const after = Math.max(0, r.stock - r.qty);
+    await q('UPDATE drinks SET stock = ? WHERE id = ?', [after, r.drink_id]);
+    await log(q, { drinkId: r.drink_id, kind: 'sale', delta: after - r.stock, after, actorId, note });
+  }
+}
+
+// Puts a refunded order's drinks back (they were never handed over).
+async function returnDrinks(q, orderId, note) {
+  const rows = await q(
+    `SELECT od.drink_id, od.qty, d.stock FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+      WHERE od.order_id = ? FOR UPDATE`,
+    [orderId],
+  );
+  for (const r of rows) {
+    await q('UPDATE drinks SET stock = ? WHERE id = ?', [r.stock + r.qty, r.drink_id]);
+    await log(q, { drinkId: r.drink_id, kind: 'refund', delta: r.qty, after: r.stock + r.qty, note });
+  }
+}
+
+// Takes handed-over patties out of stock. The caller has locked the pool row.
+async function takePatties(q, n, { kind, actorId }) {
+  if (n <= 0) return;
+  const [p] = await q('SELECT stock FROM pool WHERE id = 1');
+  if (p.stock === null) return; // not counted yet
+  const after = Math.max(0, p.stock - n);
+  await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
+  await log(q, { kind, delta: after - p.stock, after, actorId });
+}
+
+// ---------------------------------------------------------------- dashboard: menu & stock
+
+// A drink is "in use" once it's in a paid (or refunded) order, or in an
+// online checkout that could still be paid (Stripe checkouts close after
+// 30 minutes; an hour leaves room). A checkout that was never finished
+// doesn't count, so it doesn't lock the drink.
+const IN_USE_SQL = `(SELECT COUNT(*) FROM order_drinks od JOIN orders o ON o.id = od.order_id
+                      WHERE od.drink_id = d.id
+                        AND (o.status IN ('paid', 'refunded') OR (o.status = 'pending' AND o.created_at > NOW() - INTERVAL 1 HOUR)))`;
+
+async function menuOverview() {
+  const [[p], drinks, history] = await Promise.all([
+    query('SELECT patties, stock, stock_warn FROM pool WHERE id = 1'),
+    query(
+      `SELECT d.*,
+              COALESCE((SELECT SUM(od.qty) FROM order_drinks od JOIN orders o ON o.id = od.order_id
+                         WHERE od.drink_id = d.id AND o.status IN ('paid', 'refunded')), 0) AS sold,
+              ${IN_USE_SQL} AS used
+         FROM drinks d ORDER BY d.brand, d.flavour`,
+    ),
+    // Received stock, stock counts, new drinks, refunds and anything that hit 0.
+    query(
+      `SELECT l.at, l.kind, l.delta, l.after, l.note, l.testing, l.drink_id,
+              d.brand, d.flavour, TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor
+         FROM stock_log l
+         LEFT JOIN drinks d ON d.id = l.drink_id
+         LEFT JOIN users u ON u.id = l.actor_id
+        WHERE l.kind IN ('received', 'count', 'added', 'refund') OR l.after = 0
+        ORDER BY l.id DESC LIMIT 30`,
+    ),
+  ]);
+  return {
+    patty: { stock: p.stock, warn: p.stock_warn, poolWaiting: p.patties, left: await pattiesLeft() },
+    drinks: drinks.map((d) => ({
+      ...drinkView(d),
+      warnAt: d.warn_at,
+      onSale: Boolean(d.on_sale),
+      sold: Number(d.sold),
+      // Once a drink is sold (or in an open checkout), its name stays and it
+      // can't be deleted.
+      locked: Number(d.used) > 0,
+    })),
+    brands: [...new Set(drinks.map((d) => d.brand))],
+    history: history.map((h) => ({
+      at: h.at,
+      kind: h.kind,
+      delta: h.delta,
+      after: h.after,
+      note: h.note,
+      testing: Boolean(h.testing),
+      item: h.drink_id ? (h.brand ? drinkName(h) : 'a deleted drink') : 'patties',
+      actor: h.actor || null,
+    })),
+  };
+}
+
+// "update stock" (stock received) or "stock count" (set to what was counted).
+async function changeStock({ drinkId, mode, qty, note, actor }) {
+  if (mode !== 'received' && mode !== 'count') throw new HttpError(400, 'Choose update stock or stock count.');
+  const n = wholeNumber(qty, mode === 'received' ? 'The number received' : 'The number counted', mode === 'received' ? 1 : 0, MAX_STOCK);
+  const cleanNote = String(note || '').trim().slice(0, 200) || null;
+  return tx(async (q) => {
+    let cur;
+    if (drinkId) {
+      const [d] = await q('SELECT stock FROM drinks WHERE id = ? FOR UPDATE', [drinkId]);
+      if (!d) throw new HttpError(404, 'No such drink.');
+      cur = d.stock;
+    } else {
+      cur = (await q('SELECT stock FROM pool WHERE id = 1 FOR UPDATE'))[0].stock;
+    }
+    const before = cur === null ? 0 : cur;
+    const after = mode === 'received' ? before + n : n;
+    if (after > MAX_STOCK) throw new HttpError(400, 'That is more stock than the app can hold.');
+    if (mode === 'count' && cur !== null && after === cur) throw new HttpError(400, 'That matches the app. Nothing to change.');
+    if (drinkId) await q('UPDATE drinks SET stock = ? WHERE id = ?', [after, drinkId]);
+    else await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
+    await log(q, { drinkId, kind: mode, delta: after - before, after, note: cleanNote, actorId: actor.id, testing: isTesting(actor) });
+    return { stock: after };
+  });
+}
+
+async function addDrink(body, actor) {
+  const brand = cleanText(body.brand, 'brand', 40);
+  const flavour = cleanText(body.flavour, 'flavour', 60);
+  const priceCents = wholeNumber(body.priceCents, 'The price in cents', 0, 10000);
+  const stock = wholeNumber(body.stock ?? 0, 'The starting stock', 0, MAX_STOCK);
+  const warnAt = wholeNumber(body.warnAt ?? 6, 'The warning level', 0, 10000);
+  return tx(async (q) => {
+    // Same brand typed with different capitals counts as one brand.
+    const [same] = await q('SELECT brand FROM drinks WHERE LOWER(brand) = LOWER(?) LIMIT 1', [brand]);
+    const r = await q('INSERT INTO drinks (brand, flavour, price_cents, stock, warn_at) VALUES (?, ?, ?, ?, ?)', [
+      same ? same.brand : brand,
+      flavour,
+      priceCents,
+      stock,
+      warnAt,
+    ]).catch((err) => {
+      if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, `${brand} ${flavour} is already on the menu.`);
+      throw err;
+    });
+    await log(q, { drinkId: r.insertId, kind: 'added', delta: stock, after: stock, actorId: actor.id, testing: isTesting(actor) });
+    return { id: r.insertId };
+  });
+}
+
+// Brand and flavour can change only until the drink is sold, so past sales
+// never change name. Price, warning level and "on sale" always can.
+async function updateDrink(id, body, actor) {
+  const [d] = await query(
+    `SELECT d.*, ${IN_USE_SQL} AS used FROM drinks d WHERE d.id = ?`,
+    [id],
+  );
+  if (!d) throw new HttpError(404, 'No such drink.');
+  const next = { brand: d.brand, flavour: d.flavour, price_cents: d.price_cents, warn_at: d.warn_at, on_sale: d.on_sale };
+  if (body.brand !== undefined) next.brand = cleanText(body.brand, 'brand', 40);
+  if (body.flavour !== undefined) next.flavour = cleanText(body.flavour, 'flavour', 60);
+  if ((next.brand !== d.brand || next.flavour !== d.flavour) && Number(d.used) > 0) {
+    throw new HttpError(409, 'This drink has sales, so its brand and flavour stay as they are. Add a new drink instead.');
+  }
+  if (body.priceCents !== undefined) next.price_cents = wholeNumber(body.priceCents, 'The price in cents', 0, 10000);
+  if (body.warnAt !== undefined) next.warn_at = wholeNumber(body.warnAt, 'The warning level', 0, 10000);
+  if (body.onSale !== undefined) {
+    if (typeof body.onSale !== 'boolean') throw new HttpError(400, 'onSale must be true or false.');
+    next.on_sale = body.onSale ? 1 : 0;
+  }
+  await query('UPDATE drinks SET brand = ?, flavour = ?, price_cents = ?, warn_at = ?, on_sale = ? WHERE id = ?', [
+    next.brand,
+    next.flavour,
+    next.price_cents,
+    next.warn_at,
+    next.on_sale,
+    id,
+  ]).catch((err) => {
+    if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, `${next.brand} ${next.flavour} is already on the menu.`);
+    throw err;
+  });
+  const changed = [];
+  if (next.brand !== d.brand || next.flavour !== d.flavour) changed.push(`renamed ${drinkName(d)} to ${drinkName(next)}`);
+  if (next.price_cents !== d.price_cents) changed.push(`${drinkName(next)} price ${d.price_cents} → ${next.price_cents} cents`);
+  if (next.on_sale !== d.on_sale) changed.push(`${drinkName(next)} ${next.on_sale ? 'back on sale' : 'taken off sale'}`);
+  if (changed.length) {
+    await query("INSERT INTO ledger (type, actor_id, note) VALUES ('settings', ?, ?)", [
+      actor.id,
+      `${changed.join('; ')}${isTesting(actor) ? ' (testing)' : ''}`.slice(0, 250),
+    ]);
+  }
+  return { ok: true };
+}
+
+async function deleteDrink(id, actor) {
+  const [d] = await query(`SELECT d.*, ${IN_USE_SQL} AS used FROM drinks d WHERE d.id = ?`, [id]);
+  if (!d) throw new HttpError(404, 'No such drink.');
+  if (Number(d.used) > 0) throw new HttpError(409, 'This drink has sales, so it can only be taken off sale.');
+  // Only checkouts that were never paid can still mention it: clear those.
+  await query('DELETE FROM order_drinks WHERE drink_id = ?', [id]);
+  await query('DELETE FROM drinks WHERE id = ?', [id]);
+  await query("INSERT INTO ledger (type, actor_id, note) VALUES ('settings', ?, ?)", [
+    actor.id,
+    `deleted the drink ${drinkName(d)}${isTesting(actor) ? ' (testing)' : ''}`,
+  ]);
+  return { ok: true };
+}
+
+async function setPattyWarn(warn) {
+  const n = wholeNumber(warn, 'The warning level', 0, 10000);
+  await query('UPDATE pool SET stock_warn = ? WHERE id = 1', [n]);
+  return n;
+}
+
+// For the "to do" list on the today tab.
+async function lowStock() {
+  const [[p], drinks] = await Promise.all([
+    query('SELECT stock, stock_warn FROM pool WHERE id = 1'),
+    query('SELECT brand, flavour, stock FROM drinks WHERE on_sale = 1 AND stock <= warn_at ORDER BY stock, brand, flavour'),
+  ]);
+  const out = [];
+  if (p.stock !== null && p.stock <= p.stock_warn) out.push(p.stock <= 0 ? 'patties (sold out)' : `patties (${p.stock} left)`);
+  for (const d of drinks) out.push(`${drinkName(d)} (${d.stock <= 0 ? 'sold out' : `${d.stock} left`})`);
+  return out;
+}
+
+module.exports = {
+  MAX_DRINK_QTY,
+  drinkName,
+  drinksForSale,
+  pattyStock,
+  pattiesLeft,
+  assertPattiesLeft,
+  priceDrinks,
+  orderDrinks,
+  takeDrinks,
+  returnDrinks,
+  takePatties,
+  menuOverview,
+  changeStock,
+  addDrink,
+  updateDrink,
+  deleteDrink,
+  setPattyWarn,
+  lowStock,
+};

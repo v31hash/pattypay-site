@@ -12,6 +12,7 @@ const publicRoutes = require('./routes/public');
 const { router: authRoutes } = require('./routes/auth');
 const registerRoutes = require('./routes/register');
 const adminRoutes = require('./routes/admin');
+const menuRoutes = require('./routes/menu');
 
 const publicDir = path.join(__dirname, '..', 'public');
 const app = express();
@@ -62,6 +63,7 @@ app.use(attachUser);
 app.use('/api', publicRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/register', registerRoutes);
+app.use('/api/admin/menu', menuRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 

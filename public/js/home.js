@@ -1,19 +1,88 @@
 (function () {
-  const { $, api, money, toast, poll, stepper } = PP;
+  const { $, el, api, money, toast, poll, stepper } = PP;
   let state = null;
+  const drinkQty = new Map(); // drink id -> how many
+  let drinksKey = '';
 
-  const self = stepper($('#selfStep'), { min: 0, max: 10, value: 0, onChange: update });
-  const gift = stepper($('#giftStep'), { min: 0, max: 20, value: 1, onChange: update });
+  // "for me" + "for the pool" together can't go past the patties left.
+  let capping = false;
+  function cap() {
+    if (!state || capping) return;
+    capping = true;
+    const left = state.pattiesLeft === null ? Infinity : state.pattiesLeft;
+    self.setMax(Math.max(0, Math.min(state.maxSelfQty, left - gift.value)));
+    gift.setMax(Math.max(0, Math.min(state.maxGiftQty, left - self.value)));
+    capping = false;
+  }
+  const changed = () => {
+    cap();
+    update();
+  };
+  const self = stepper($('#selfStep'), { min: 0, max: 10, value: 0, onChange: changed });
+  const gift = stepper($('#giftStep'), { min: 0, max: 20, value: 1, onChange: changed });
+
+  const chosenDrinks = () => (state ? state.drinks.filter((d) => drinkQty.get(d.id) > 0).map((d) => ({ ...d, qty: drinkQty.get(d.id) })) : []);
 
   function update() {
     if (!state) return;
-    const n = self.value + gift.value;
-    const parts = [];
-    if (self.value) parts.push(`${self.value} for you`);
-    if (gift.value) parts.push(`${gift.value} for the pool`);
-    $('#summary').textContent = parts.length ? parts.join(' + ') : 'choose at least one';
-    $('#total').textContent = money(n * state.priceCents, state.currency);
-    $('#pay').disabled = n < 1 || !state.onlinePayments;
+    const cur = state.currency;
+    const lines = [];
+    if (self.value) lines.push([`${self.value} ${self.value === 1 ? 'patty' : 'patties'} for me`, self.value * state.priceCents]);
+    if (gift.value) lines.push([`${gift.value} ${gift.value === 1 ? 'patty' : 'patties'} for the pool`, gift.value * state.priceCents]);
+    for (const d of chosenDrinks()) lines.push([`${d.qty} ${d.brand} ${d.flavour}`, d.qty * d.priceCents]);
+    const total = lines.reduce((sum, [, c]) => sum + c, 0);
+    $('#orderLines').replaceChildren(...lines.map(([text, c]) => el('li', {}, el('span', { text }), el('span', { text: money(c, cur) }))));
+    $('#orderLines').classList.toggle('hidden', lines.length < 2);
+    $('#summary').textContent = lines.length ? 'total' : 'choose at least one';
+    $('#total').textContent = money(total, cur);
+    $('#pay').disabled = !lines.length || !state.onlinePayments;
+  }
+
+  // Drinks, grouped by brand, each with its own - n + control.
+  function renderDrinks(s) {
+    $('#drinksBox').classList.toggle('hidden', !s.drinks.length);
+    const key = JSON.stringify(s.drinks.map((d) => [d.id, d.priceCents, d.soldOut, d.left]));
+    if (key === drinksKey) return;
+    drinksKey = key;
+    const list = [];
+    let brand = null;
+    for (const d of s.drinks) {
+      if (d.brand !== brand) {
+        brand = d.brand;
+        list.push(el('div', { class: 'brand-head', text: brand }));
+      }
+      if (d.soldOut) drinkQty.delete(d.id);
+      const label = el(
+        'div',
+        { class: 'label' },
+        el('b', {}, d.flavour, el('span', { class: 'muted price', text: ` · ${money(d.priceCents, s.currency)}` })),
+        d.left ? el('span', { class: 'left', text: `only ${d.left} left` }) : '',
+      );
+      if (d.soldOut) {
+        list.push(el('div', { class: 'stepper drink sold-out' }, label, el('span', { class: 'tag out', text: 'sold out' })));
+        continue;
+      }
+      const ctrl = el(
+        'div',
+        { class: 'ctrl' },
+        el('button', { type: 'button', 'aria-label': `one less ${d.brand} ${d.flavour}`, text: '−' }),
+        el('output', { text: String(drinkQty.get(d.id) || 0) }),
+        el('button', { type: 'button', 'aria-label': `one more ${d.brand} ${d.flavour}`, text: '+' }),
+      );
+      const row = el('div', { class: 'stepper drink' }, label, ctrl);
+      const max = Math.min(s.maxDrinkQty, d.left || s.maxDrinkQty);
+      stepper(row, {
+        min: 0,
+        max,
+        value: Math.min(drinkQty.get(d.id) || 0, max),
+        onChange: (n) => {
+          drinkQty.set(d.id, n);
+          update();
+        },
+      });
+      list.push(row);
+    }
+    $('#drinkList').replaceChildren(...list);
   }
 
   function render(s) {
@@ -22,8 +91,15 @@
       const k = node.dataset.bind;
       if (k in s) node.textContent = s[k];
     }
-    self.setMax(s.maxSelfQty);
-    gift.setMax(s.maxGiftQty);
+    // Patties left = stock, less patties already owed to the pool and pickups.
+    const soldOut = s.pattiesLeft === 0;
+    cap();
+    $('#selfSoldOut').classList.toggle('hidden', !soldOut);
+    $('#selfNote').textContent = soldOut ? 'sold out right now. check back soon.' : 'pick it up at the booth with a code';
+    const few = s.pattiesLeft !== null && s.pattiesLeft > 0 && s.pattiesLeft <= 10;
+    $('#pattyLeftNote').textContent = few ? `only ${s.pattiesLeft} ${s.pattiesLeft === 1 ? 'patty' : 'patties'} left right now, for you and the pool together.` : '';
+    $('#pattyLeftNote').classList.toggle('hidden', !few);
+    renderDrinks(s);
     const online = Boolean(s.onlinePayments);
     $('#orderBox').classList.toggle('hidden', !online);
     $('#cashOnly').classList.toggle('hidden', online);
@@ -38,7 +114,8 @@
     const btn = $('#pay');
     btn.disabled = true;
     try {
-      const r = await api('/api/order', { method: 'POST', body: { selfQty: self.value, giftQty: gift.value } });
+      const drinks = chosenDrinks().map((d) => ({ id: d.id, qty: d.qty }));
+      const r = await api('/api/order', { method: 'POST', body: { selfQty: self.value, giftQty: gift.value, drinks } });
       if (r.url) return location.assign(r.url); // Stripe Checkout
       if (r.demo) {
         await api(`/api/order/${r.orderId}/demo-pay`, { method: 'POST' });

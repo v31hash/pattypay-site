@@ -1,5 +1,8 @@
+/* -----------------------------------------------------------------------
+  DASHBOARD-API
+  ------------------------------------------------------------------------ */
 // Dashboard API for the owner, developer and admin.
-//   Everyone here: overview, settings, pool corrections.
+//   Everyone here: overview, receipts, settings, pool corrections.
 //   Owner + developer: the full team screen (developer: view only), send
 //     password reset links, sign everyone out, the system tab.
 //   Admin: a team list, and delete cashiers.
@@ -14,7 +17,9 @@ const { requireRole, signOutUser, signOutEveryone } = require('../lib/sessions')
 const accounts = require('../services/accounts');
 const email = require('../services/email');
 const pool = require('../services/pool');
-const { paymentMode } = require('../services/stripe');
+const stock = require('../services/stock');
+const receipts = require('../services/receipts');
+const { paymentMode, saveStripeReceipt } = require('../services/stripe');
 
 const { PERMS, FULL_NAME_SQL } = accounts;
 const router = express.Router();
@@ -34,33 +39,50 @@ const log = (actorId, note) => query("INSERT INTO ledger (type, actor_id, note) 
 
 const { abilities } = accounts;
 
+/* ---------- OVERVIEW ---------- */
 router.get('/overview', async (req, res) => {
-  const [settings, numbers, today, orders, activity] = await Promise.all([
+  const [settings, numbers, today, activity, lowStock] = await Promise.all([
     getSettings(),
     pool.poolNumbers(),
     pool.todayStats(),
-    query(
-      `SELECT o.id, o.channel, o.status, o.self_qty, o.gift_qty, o.amount_cents, o.created_at, o.paid_at, ${FULL_NAME_SQL('u')} AS recorded_by
-         FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
-        WHERE o.status IN ('paid', 'refunded') ORDER BY COALESCE(o.paid_at, o.created_at) DESC LIMIT 50`,
-    ),
     pool.recentActivity(50),
+    stock.lowStock(),
   ]);
   res.json({
     me: { name: req.user.name, role: req.user.role, email: req.user.email },
-    can: abilities(req.user.role),
+    can: abilities(req.user),
     settings,
     pool: numbers,
     today,
-    orders,
     activity,
     currency: config.currency,
     paymentsReady: Boolean(paymentMode()),
+    lowStock,
   });
 });
 
+/* ---------- RECEIPTS ---------- */
+// The last 50, or a search: R-1044, 1044, Stripe's receipt number, a
+// payment id or a pickup code.
+router.get('/receipts', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ receipts: await receipts.list(req.query.q), currency: config.currency });
+});
+
+router.get('/receipts/:no', async (req, res) => {
+  const no = Number(String(req.params.no).replace(/^r-?/i, ''));
+  if (!Number.isInteger(no) || no < 1) throw new HttpError(404, 'No such receipt.');
+  const r = await receipts.detail(no, { refreshStripe: saveStripeReceipt });
+  if (!r) throw new HttpError(404, 'No such receipt.');
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...r, currency: config.currency });
+});
+
+/* ---------- SETTINGS-AND-POOL ---------- */
 router.patch('/settings', async (req, res) => {
   const patch = req.body || {};
+  // The price lives on the menu & stock tab now, behind its privilege.
+  if (patch.priceCents !== undefined && !accounts.canEditMenu(req.user)) throw new HttpError(403, 'Changing the price needs the menu & stock privilege.');
   if (patch.onlinePayments === true && !paymentMode()) {
     throw new HttpError(400, 'Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in cPanel first, then restart the app.');
   }
@@ -77,12 +99,12 @@ router.post('/adjust', async (req, res) => {
   res.json(await pool.adjust({ patties, note, actorId: req.user.id }));
 });
 
-// -- team (view)
+/* ---------- TEAM-VIEW ---------- */
 
 router.get('/team', teamView, async (req, res) => {
   const [users, invites] = await Promise.all([
     query(
-      `SELECT id, role, first_name, last_name, username, email, active, must_change_password, last_login_at, created_at
+      `SELECT id, role, first_name, last_name, username, email, active, must_change_password, can_menu, last_login_at, created_at
          FROM users WHERE deleted_at IS NULL ORDER BY active DESC, FIELD(role, 'owner', 'developer', 'admin', 'cashier'), first_name, last_name`,
     ),
     // Waiting-to-join is part of the owner's screen; admins don't see it.
@@ -98,6 +120,7 @@ router.get('/team', teamView, async (req, res) => {
       email: u.email,
       active: Boolean(u.active),
       mustChangePassword: Boolean(u.must_change_password),
+      canMenu: accounts.MENU_PRIVILEGE_ROLES.includes(u.role) && Boolean(u.can_menu),
       lastLoginAt: u.last_login_at,
       you: u.id === req.user.id,
       canDelete: !accounts.deleteRule(req.user, u),
@@ -108,7 +131,7 @@ router.get('/team', teamView, async (req, res) => {
   });
 });
 
-// -- team (owner)
+/* ---------- TEAM-OWNER ---------- */
 
 // Set the account up now: the owner chooses everything.
 router.post('/users', teamManage, async (req, res) => {
@@ -150,7 +173,7 @@ router.patch('/users/:id', teamManage, async (req, res) => {
   const id = Number(req.params.id);
   const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
   if (!u) throw new HttpError(404, 'No such account.');
-  const { role, active, firstName, lastName, email: newEmail } = req.body || {};
+  const { role, active, firstName, lastName, email: newEmail, canMenu } = req.body || {};
 
   // Correct a name or add an email (username and password aren't changed here).
   if (firstName !== undefined || lastName !== undefined || newEmail !== undefined) {
@@ -170,10 +193,22 @@ router.patch('/users/:id', teamManage, async (req, res) => {
 
   if (role !== undefined && role !== u.role) {
     accounts.cleanRole(role);
+    await accounts.assertNoOwnerYet(role);
     if (u.role === 'owner') await accounts.assertNotLastOwner(id);
-    await query('UPDATE users SET role = ? WHERE id = ?', [role, id]);
+    // The menu & stock privilege is only for admins and developers.
+    await query('UPDATE users SET role = ?, can_menu = IF(? IN (\'admin\', \'developer\'), can_menu, 0) WHERE id = ?', [role, role, id]);
     await signOutUser(id); // they sign in again with the new access
     await log(req.user.id, `changed ${u.username} from ${u.role} to ${role}`);
+  }
+  // Give or take away the menu & stock privilege (admin or developer only).
+  if (canMenu !== undefined) {
+    if (typeof canMenu !== 'boolean') throw new HttpError(400, 'canMenu must be true or false.');
+    const [cur] = await query('SELECT role, can_menu FROM users WHERE id = ?', [id]);
+    if (!accounts.MENU_PRIVILEGE_ROLES.includes(cur.role)) throw new HttpError(400, 'Only admins and developers can be given the menu & stock privilege.');
+    if (Boolean(cur.can_menu) !== canMenu) {
+      await query('UPDATE users SET can_menu = ? WHERE id = ?', [canMenu ? 1 : 0, id]);
+      await log(req.user.id, `${canMenu ? 'gave' : 'took away'} the menu & stock privilege ${canMenu ? 'to' : 'from'} ${u.username}${cur.role === 'developer' ? ' (testing)' : ''}`);
+    }
   }
   if (active !== undefined) {
     if (typeof active !== 'boolean') throw new HttpError(400, 'active must be true or false.');
@@ -207,7 +242,7 @@ router.delete('/users/:id', deleteUsers, async (req, res) => {
   res.json({ ok: true });
 });
 
-// -- team (owner + developer)
+/* ---------- TEAM-OWNER-DEVELOPER ---------- */
 
 router.post('/users/:id/reset-link', resetLinks, async (req, res) => {
   const [u] = await query('SELECT id, username, email, first_name, active FROM users WHERE id = ? AND deleted_at IS NULL', [Number(req.params.id)]);
@@ -224,7 +259,7 @@ router.post('/signout-everyone', signOutAll, async (req, res) => {
   res.json({ ok: true });
 });
 
-// -- system (owner + developer)
+/* ---------- SYSTEM-OWNER-DEVELOPER ---------- */
 
 router.get('/system', system, async (req, res) => {
   const [[lastWebhook], [lastPaid], errors] = await Promise.all([
