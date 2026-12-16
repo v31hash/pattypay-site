@@ -39,6 +39,8 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           server-dir: ${{ secrets.FTP_SERVER_DIR }}
           protocol: ftps
+          # The how-to videos are a bit large: gives each file longer.
+          timeout: 120000
           exclude: |
             **/.git*
             **/.git*/**

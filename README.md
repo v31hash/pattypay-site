@@ -30,6 +30,12 @@ email can get one, and a browser signed in to a team account can't claim on `/fr
 At the register, staff can **email a free patty code** to someone at the booth: the email
 limit still applies, the staff member never sees the code, and it lasts until midnight.
 
+**How-to videos.** The account tab (for cashiers: my account) starts with a walkthrough
+video for that person's role: owner (developers see this one too), admin or cashier. They
+live in `videos/`, outside the public site, so only someone signed in can play them. A
+"new" tag shows until they press play. When the videos are re-made, replace the files in
+`videos/` and bump `VIDEO_VERSION` in `src/routes/help.js` so everyone sees "new" again.
+
 **Where gifts go.** Each free patty is linked to the oldest gifted patty still waiting, so
 a receipt shows which of its gifted patties were given out, when, and by whom (the
 person's email is shown masked, like `s***@example.com`).

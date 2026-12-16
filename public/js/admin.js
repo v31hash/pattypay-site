@@ -37,6 +37,7 @@
     if (name === 'team') loadTeam().catch((err) => toast(err.message, 'bad'));
     if (name === 'system') loadSystem().catch((err) => toast(err.message, 'bad'));
     if (name === 'account' && account) account.fill(me);
+    if (name === 'account') PP.helpVideo($('#helpVideo'));
     if (name === 'stock') PPStock.load(me).catch((err) => toast(err.message, 'bad'));
   }
   // Hide what this role can't use (the server checks again on every call).

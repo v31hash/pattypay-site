@@ -13,6 +13,7 @@ const { router: authRoutes } = require('./routes/auth');
 const registerRoutes = require('./routes/register');
 const adminRoutes = require('./routes/admin');
 const menuRoutes = require('./routes/menu');
+const helpRoutes = require('./routes/help');
 
 const publicDir = path.join(__dirname, '..', 'public');
 const app = express();
@@ -59,6 +60,9 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '
 app.use(express.json({ limit: '16kb' }));
 app.use('/api', sameOrigin, rateLimit('api', 300, 60));
 app.use(attachUser);
+
+// How-to videos (signed-in team only) and their /api/help info.
+app.use(helpRoutes);
 
 app.use('/api', publicRoutes);
 app.use('/api/auth', authRoutes);

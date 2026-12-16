@@ -2357,3 +2357,60 @@ body.ink .problem {
 .sent b {
   font: 700 1rem var(--display);
 }
+
+/* ------------------------------------------------------------
+   HELP-VIDEO
+   The how-to video at the top of the account tab.
+   ------------------------------------------------------------ */
+.help-video {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+  align-items: center;
+}
+
+/* side by side on the wide dashboard; stacked on the narrow my account page */
+@media (min-width: 900px) {
+  [data-panel="account"] .help-video {
+    grid-template-columns: 1.35fr 1fr;
+  }
+}
+
+.help-video-player {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--ink);
+  border: var(--line);
+  border-radius: var(--radius);
+}
+
+.help-video-text h2,
+.help-video-text p {
+  margin: 0;
+}
+
+.help-new {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  font: 700 0.7rem var(--body);
+  color: #ffffff;
+  vertical-align: middle;
+  background: #2fa36b;
+  border-radius: 99px;
+}
+
+.help-video-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.help-video-parts span {
+  padding: 3px 10px;
+  font: 600 0.75rem var(--body);
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 99px;
+}

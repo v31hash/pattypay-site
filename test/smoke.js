@@ -177,6 +177,18 @@ const ok = (r, label) => {
     assert.equal(thanks.lines.length, 2);
     console.log('ok  receipts: numbers, search, gift trail');
 
+    // How-to videos: signed-in team only, each role gets its own
+    assert.equal((await anon('/help/video.mp4')).status, 401, 'video needs sign-in');
+    const help = ok(await cashier('/api/help'), 'help info');
+    assert.equal(help.title, 'how to use the register');
+    assert.equal(help.seen, false);
+    const vid = await fetch(`${BASE}/help/video.mp4`, { headers: { Range: 'bytes=0-99', Cookie: '' } });
+    assert.equal(vid.status, 401, 'no cookie, no video');
+    ok(await cashier('/api/help/seen', { method: 'POST' }), 'seen');
+    assert.equal(ok(await cashier('/api/help'), 'help info').seen, true, 'new tag goes once watched');
+    assert.equal(ok(await owner('/api/help'), 'owner help').parts.length, 4, 'owner gets the owner video');
+    console.log('ok  how-to videos');
+
     // Race: 30 phones at once for the 3 patties not held
     const phones = Array.from({ length: 30 }, () => client());
     const results = await Promise.all(phones.map((p, i) => p('/api/claim', { method: 'POST', body: { email: `racer${i}@example.com` } })));

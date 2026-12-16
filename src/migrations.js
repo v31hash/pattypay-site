@@ -230,6 +230,14 @@ const STEPS = [
       `DELETE FROM settings WHERE name = 'perDeviceDaily'`,
     ],
   },
+  {
+    name: '006_help_video',
+    sql: [
+      // Which version of their how-to video someone has started watching,
+      // so the "new" tag only shows until they press play.
+      `ALTER TABLE users ADD COLUMN help_video_seen VARCHAR(20) NULL`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

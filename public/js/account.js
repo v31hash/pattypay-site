@@ -8,5 +8,6 @@
     PP.menu(user, 'account');
     PP.accountForms(user, showWho);
     $('#account').classList.remove('hidden');
+    PP.helpVideo($('#helpVideo'));
   });
 })();

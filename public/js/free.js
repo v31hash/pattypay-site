@@ -56,7 +56,10 @@
     $('#voucher').classList.toggle('hidden', !showVoucher);
     $('#closed').classList.toggle('hidden', s.boothOpen);
     const soldOut = Boolean(s.pattySoldOut);
-    $('#empty').classList.toggle('hidden', !s.boothOpen || (s.available > 0 && !soldOut));
+    // Only whether patties are waiting is shown, never how many.
+    const waiting = s.boothOpen && s.available > 0 && !soldOut;
+    $('#waitingLine').classList.toggle('hidden', !waiting);
+    $('#empty').classList.toggle('hidden', !s.boothOpen || waiting);
     $('#emptyTitle').textContent = soldOut ? 'the booth has sold out of patties for now.' : "every patty's been claimed for now.";
     $('#claim').disabled = !canClaim(s);
   }
