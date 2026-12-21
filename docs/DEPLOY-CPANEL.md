@@ -118,7 +118,7 @@ Sign in at `/admin`. The **Today** tab shows **setup** notes:
 
 Until this is done, invites and reset links still work: the dashboard shows the link
 to copy and send yourself. Cash receipts and the register's **free patty for someone**
-are hidden until email works. (When testing on your own computer, those emails are
+(email and redeem) are hidden until email works. (When testing on your own computer, those emails are
 printed in the terminal instead of sent.)
 
 ## 8. Connect Stripe
@@ -126,13 +126,16 @@ printed in the terminal instead of sent.)
 1. Stripe → **Developers → API keys** → create a **restricted key** with
    **Checkout Sessions: Write**, **PaymentIntents: Read** and **Charges: Read** (the
    last two let the app save Stripe's receipt number). Add it as `STRIPE_SECRET_KEY`.
+   The same key runs **scan to pay** on the register (Write also lets the register close
+   a QR's payment page when it's cancelled or runs out).
 2. Stripe → **Developers → Webhooks** → **Add endpoint**:
    - URL: `https://pattypay.example.com/api/stripe/webhook`
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `checkout.session.expired`,
      `charge.refunded`, `charge.dispute.created`, `charge.updated`
    - Copy the signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
-3. Restart the app. In **Dashboard → Settings**, turn on **online orders**.
+3. Restart the app. In **Dashboard → Settings**, turn on **online orders**. The register's
+   **scan QR** option shows as soon as the key is in, whether online orders are on or not.
 4. Stripe → **Settings → Customer emails** → turn on **Successful payments**, so buyers
    get Stripe's receipt by email (live mode only: Stripe doesn't email test receipts).
 

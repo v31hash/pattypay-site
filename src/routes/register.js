@@ -1,9 +1,9 @@
 /* -----------------------------------------------------------------------
   REGISTER-API
   ------------------------------------------------------------------------ */
-// The register screen. Every signed-in role can use it: redeem codes and
-// record in-person (cash) sales, and email a free patty code to someone at
-// the booth.
+// The register screen. Every signed-in role can use it: redeem codes,
+// record in-person sales (cash, or card by scan to pay), and give a free
+// patty to someone at the counter.
 const express = require('express');
 const config = require('../config');
 const { getSettings } = require('../lib/settings');
@@ -14,6 +14,9 @@ const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
 const { canSend } = require('../services/email');
+const { query } = require('../db');
+const { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout } = require('../services/stripe');
+const qr = require('../lib/qr');
 
 const router = express.Router();
 router.use(requireRole(...PERMS.register));
@@ -31,6 +34,14 @@ router.get('/state', async (req, res) => {
     stock.pattyStock(),
   ]);
   const left = await stock.pattiesLeft();
+  sweepBooth();
+  // A QR this person put up that's still open, so it comes back after a
+  // page reload.
+  const [openQr] = await query(
+    `SELECT id FROM orders WHERE channel = 'booth' AND status = 'pending' AND hold_until > NOW() AND recorded_by = ?
+      ORDER BY created_at DESC LIMIT 1`,
+    [req.user.id],
+  );
   res.set('Cache-Control', 'no-store');
   res.json({
     user: { name: req.user.name, role: req.user.role, dashboard: PERMS.dashboard.includes(req.user.role) },
@@ -47,6 +58,10 @@ router.get('/state', async (req, res) => {
     pattiesLeft: left, // stock less patties owed to the pool and pickups
     drinks,
     canEmail: canSend(), // receipts and free codes can be emailed
+    canScanToPay: Boolean(paymentMode()), // card payments are set up
+    openQr: openQr ? openQr.id : null,
+    qrMinutes: QR_MINUTES,
+    putBackMinutes: pool.PUT_BACK_MINUTES,
   });
 });
 
@@ -56,16 +71,22 @@ router.post('/redeem', rateLimit('redeem', 60, 60, perUser), async (req, res) =>
 });
 
 /* ---------- CASH-SALE ---------- */
+// What the cashier rang up, checked and priced by the server.
+async function readSale(body) {
+  const selfQty = int(body?.selfQty, 0, 50, 'Patties for the customer');
+  const giftQty = int(body?.giftQty, 0, 50, 'Patties for the pool');
+  const drinks = await stock.priceDrinks(body?.drinks);
+  if (selfQty + giftQty < 1 && !drinks.length) throw new HttpError(400, 'Add at least one patty or drink.');
+  await stock.assertPattiesLeft(selfQty + giftQty);
+  return { selfQty, giftQty, drinks };
+}
+
 // In-person checkout: the customer paid cash at the counter. A receipt is
 // saved either way; it's emailed when they give an email.
 router.post('/cash', rateLimit('cash', 60, 60, perUser), async (req, res) => {
   const s = await getSettings();
-  const selfQty = int(req.body?.selfQty, 0, 50, 'Patties for the customer');
-  const giftQty = int(req.body?.giftQty, 0, 50, 'Patties for the pool');
-  const drinks = await stock.priceDrinks(req.body?.drinks);
   const email = cleanEmail(req.body?.email, { label: 'The receipt email' });
-  if (selfQty + giftQty < 1 && !drinks.length) throw new HttpError(400, 'Add at least one patty or drink.');
-  await stock.assertPattiesLeft(selfQty + giftQty);
+  const { selfQty, giftQty, drinks } = await readSale(req.body);
   const order = await pool.createOrder({ channel: 'cash', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, email, drinks });
   const { order: paid } = await pool.markOrderPaid(order.id, { actorId: req.user.id });
   const sent = email ? await receipts.sendCashReceipt(order.id) : null;
@@ -79,19 +100,135 @@ router.post('/cash', rateLimit('cash', 60, 60, perUser), async (req, res) => {
   });
 });
 
+/* ---------- SCAN-TO-PAY ---------- */
+// Card sales at the booth: the register shows a QR, the customer scans it
+// and pays on Stripe's page on their own phone. The sale only counts once
+// Stripe confirms it. The QR works for QR_MINUTES, then the sale is
+// cancelled and Stripe's page is closed so it can't be paid later.
+const QR_MINUTES = 5;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+async function boothOrder(id) {
+  if (!UUID.test(String(id))) throw new HttpError(404, 'No such sale.');
+  const [o] = await query(
+    `SELECT *, GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(), hold_until)) AS seconds_left FROM orders WHERE id = ? AND channel = 'booth'`,
+    [id],
+  );
+  if (!o) throw new HttpError(404, 'No such sale.');
+  return o;
+}
+
+// Where the sale stands. A sale whose time ran out (or that the cashier
+// cancels) is closed in Stripe first: if the customer paid at that very
+// moment, it counts as paid.
+async function boothStatus(id, { cancelBy } = {}) {
+  let o = await boothOrder(id);
+  if (o.status === 'pending') {
+    const timedOut = Number(o.seconds_left) <= 0;
+    if (cancelBy || timedOut) {
+      const r = await closeBoothCheckout(o);
+      if (r === 'closed') await pool.cancelBooth(o.id, { actorId: cancelBy || o.recorded_by, why: cancelBy ? 'cancelled' : 'timed out' });
+    } else {
+      await checkBoothCheckout(o).catch((err) => console.warn('stripe check failed:', err.message));
+    }
+    o = await boothOrder(id);
+  }
+  const drinks = await stock.orderDrinks(o.id);
+  const view = {
+    id: o.id,
+    status: o.status === 'pending' ? 'waiting' : o.status === 'paid' ? 'paid' : 'cancelled',
+    secondsLeft: o.status === 'pending' ? Number(o.seconds_left) : 0,
+    amountCents: o.amount_cents,
+    selfQty: o.self_qty,
+    giftQty: o.gift_qty,
+    drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })),
+  };
+  if (o.status === 'paid') {
+    view.receipt = receipts.receiptNo(o.receipt_no);
+    view.poolAvailable = (await pool.poolNumbers()).available;
+  }
+  return view;
+}
+
+// Closes scan to pay sales whose time ran out while no register was
+// watching them (the page was closed), so Stripe's page can't be paid
+// later. Runs in the background from the register's regular check.
+let sweeping = false;
+function sweepBooth() {
+  if (sweeping) return;
+  sweeping = true;
+  query(`SELECT id FROM orders WHERE channel = 'booth' AND status = 'pending' AND hold_until <= NOW() LIMIT 5`)
+    .then((rows) => Promise.all(rows.map((r) => boothStatus(r.id).catch((err) => console.warn('scan to pay close failed:', err.message)))))
+    .catch(() => {})
+    .finally(() => {
+      sweeping = false;
+    });
+}
+
+router.post('/qr', rateLimit('qr', 30, 60, perUser), async (req, res) => {
+  const mode = paymentMode();
+  if (!mode) throw new HttpError(503, "Card payments aren't set up yet, so scan to pay is off. Take cash for now.");
+  const s = await getSettings();
+  const { selfQty, giftQty, drinks } = await readSale(req.body);
+  const order = await pool.createOrder({
+    channel: 'booth', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, drinks, holdMinutes: QR_MINUTES,
+  });
+  try {
+    if (mode === 'demo') await query('UPDATE orders SET checkout_url = ? WHERE id = ?', [`${config.publicOrigin}/paid?o=${order.id}&demo=1`, order.id]);
+    else await createCheckout(order);
+  } catch (err) {
+    await pool.cancelBooth(order.id, { actorId: req.user.id, why: 'stripe error' });
+    throw err.status ? err : new HttpError(502, "Stripe didn't answer, so no QR was made. Try again, or take cash.");
+  }
+  res.json(await boothStatus(order.id));
+});
+
+router.get('/qr/:id', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await boothStatus(req.params.id));
+});
+
+// The QR itself: a short link to this server (/q/<sale>), which sends the
+// phone on to Stripe's page while the sale is open. Short links make a
+// simpler QR that phones read faster.
+router.get('/qr/:id/code.svg', async (req, res) => {
+  const o = await boothOrder(req.params.id);
+  res.set('Cache-Control', 'no-store');
+  res.type('image/svg+xml').send(qr.svg(`${config.publicOrigin}/q/${o.id}`));
+});
+
+router.post('/qr/:id/cancel', async (req, res) => {
+  res.json(await boothStatus(req.params.id, { cancelBy: req.user.id }));
+});
+
 /* ---------- FREE-PATTY-FOR-SOMEONE ---------- */
-// Staff type the person's email; the code goes to that email only, so the
-// staff member never sees it.
+// "Email and redeem": staff type the person's email, the code is emailed to
+// them as their record and redeemed straight away, so the patty is handed
+// over now. If the email doesn't send, nothing is given out.
 router.post('/free-code', rateLimit('free-code', 20, 600, perUser), async (req, res) => {
   const email = cleanEmail(req.body?.email, { required: true, label: 'Their email' });
-  if (!canSend()) throw new HttpError(503, "Email isn't set up on this server yet, so codes can't be emailed.");
+  if (!canSend()) throw new HttpError(503, "Email isn't set up on this server yet, so free patties can't be emailed.");
   const voucher = await pool.issueFree({ email, actorId: req.user.id, settings: await getSettings() });
   const sent = await receipts.sendFreeCode(voucher);
   if (!sent.sent) {
     await pool.cancelVoucher(voucher.id);
-    throw new HttpError(502, "The email didn't send, so no code was given out. Check the address and try again.");
+    throw new HttpError(502, "The email didn't send, so no free patty was given out. Check the address and try again.");
   }
-  res.json({ ok: true, sentTo: maskEmail(email), until: voucher.expires_at });
+  const given = await pool.redeem(voucher.code, req.user.id, { counter: true });
+  res.json({
+    ok: true,
+    code: given.code,
+    voucherId: given.voucherId,
+    giftReceipt: given.giftReceiptNo ? receipts.receiptNo(given.giftReceiptNo) : null,
+    sentTo: maskEmail(email),
+  });
+});
+
+// The patty didn't go out after all: back into the pool.
+router.post('/free/:id/put-back', rateLimit('put-back', 20, 600, perUser), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) throw new HttpError(404, 'No such free patty.');
+  res.json({ ok: true, ...(await pool.putBack(id, req.user.id)) });
 });
 
 module.exports = router;

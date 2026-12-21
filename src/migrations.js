@@ -238,6 +238,19 @@ const STEPS = [
       `ALTER TABLE users ADD COLUMN help_video_seen VARCHAR(20) NULL`,
     ],
   },
+  {
+    name: '007_scan_to_pay',
+    sql: [
+      // Card sales at the booth: the customer scans a QR on the register and
+      // pays on their own phone. hold_until keeps the patties and drinks for
+      // that sale aside while the QR is up; checkout_url is the Stripe page
+      // the QR points to.
+      `ALTER TABLE orders MODIFY channel ENUM('online','cash','booth') NOT NULL`,
+      `ALTER TABLE orders ADD COLUMN hold_until DATETIME NULL`,
+      `ALTER TABLE orders ADD COLUMN checkout_url TEXT NULL`,
+      `ALTER TABLE orders ADD INDEX orders_hold (channel, status, hold_until)`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

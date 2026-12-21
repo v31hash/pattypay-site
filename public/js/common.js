@@ -138,6 +138,8 @@
     sale: 'sold',
     redeem: 'free patty given',
     freesent: 'free code emailed',
+    qrcancel: 'QR cancelled',
+    putback: 'put back in the pool',
     pickup: 'online order picked up',
     adjust: 'pool corrected',
     refund: 'refunded',
@@ -147,7 +149,10 @@
     signin: 'signed in',
   };
   PP.activityLine = (a, currency, { showMoney = true } = {}) => {
-    const parts = [ACTIVITY[a.type] || a.type];
+    let label = ACTIVITY[a.type] || a.type;
+    if (a.type === 'sale' && a.channel === 'booth') label = 'sold by QR';
+    if (a.type === 'redeem' && a.note === 'counter') label = 'free patty given at the counter';
+    const parts = [label];
     if (a.receipt_no) parts.push(`R-${a.receipt_no}`);
     if (a.code) parts.push(a.code);
     let line = parts.join(' · ');
@@ -155,7 +160,8 @@
     if (showMoney && a.cents) line += ` · ${PP.money(a.cents, currency)}`;
     if (a.actor) line += ` · ${a.actor}${a.actor_role === 'developer' ? ' (developer)' : ''}`;
     if (a.gift_receipt_no) line += ` · gift from R-${a.gift_receipt_no}`;
-    if (a.note && a.type !== 'signin' && showMoney) line += ` · ${a.note}`;
+    if (a.note && !['signin', 'redeem', 'qrcancel'].includes(a.type) && showMoney) line += ` · ${a.note}`;
+    if (a.type === 'qrcancel' && a.note === 'timed out') line += ' · ran out of time';
     return line;
   };
 

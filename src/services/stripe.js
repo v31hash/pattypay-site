@@ -23,31 +23,74 @@ function paymentMode() {
 }
 
 /* ---------- CHECKOUT ---------- */
+// Online orders get a pickup code after paying. Scan to pay orders
+// (channel 'booth') are handed over at the counter, so their wording and
+// the page Stripe sends them back to are different.
 async function createCheckout(order) {
   if (!stripe) throw new HttpError(503, 'Card payments are not set up yet.');
+  const booth = order.channel === 'booth';
   const item = (name, description, qty, unitAmount = order.price_cents) => ({
     quantity: qty,
     price_data: { currency: config.currency, unit_amount: unitAmount, product_data: { name, description } },
   });
+  const forYou = booth ? 'Handed over at the counter once you have paid.' : 'Pick it up at the booth with the code you get after paying.';
   const lineItems = [];
-  if (order.self_qty > 0) lineItems.push(item('Patty for you', 'Pick it up at the booth with the code you get after paying.', order.self_qty));
+  if (order.self_qty > 0) lineItems.push(item('Patty for you', forYou, order.self_qty));
   if (order.gift_qty > 0) lineItems.push(item('Gifted patty', 'Goes into the community pool for a stranger.', order.gift_qty));
-  for (const d of await orderDrinks(order.id)) lineItems.push(item(d.name, 'Picked up at the booth with your code.', d.qty, d.priceCents));
+  for (const d of await orderDrinks(order.id)) lineItems.push(item(d.name, booth ? forYou : 'Picked up at the booth with your code.', d.qty, d.priceCents));
+  const back = booth ? `${config.publicOrigin}/paid?o=${order.id}` : null;
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
       line_items: lineItems,
       client_reference_id: order.id,
-      metadata: { order_id: order.id },
+      metadata: { order_id: order.id, channel: order.channel },
       payment_intent_data: { metadata: { order_id: order.id } },
-      success_url: `${config.publicOrigin}/thanks?o=${order.id}`,
-      cancel_url: `${config.publicOrigin}/?order=cancelled`,
+      success_url: back || `${config.publicOrigin}/thanks?o=${order.id}`,
+      cancel_url: back ? `${back}&back=1` : `${config.publicOrigin}/?order=cancelled`,
+      // Stripe's shortest allowed. Scan to pay closes its page itself after
+      // 5 minutes (see closeBoothCheckout).
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
     },
     { idempotencyKey: `order-${order.id}` },
   );
-  await query('UPDATE orders SET stripe_session_id = ? WHERE id = ?', [session.id, order.id]);
+  await query('UPDATE orders SET stripe_session_id = ?, checkout_url = ? WHERE id = ?', [session.id, booth ? session.url : null, order.id]);
   return session.url;
+}
+
+/* ---------- SCAN-TO-PAY ---------- */
+// Closes a scan to pay sale's Stripe page so it can't be paid any more.
+// Returns 'closed', or 'paid' when the customer paid just before: then the
+// payment is applied now, from Stripe's own answer, instead of waiting
+// for the webhook.
+async function closeBoothCheckout(order) {
+  if (!stripe || !order.stripe_session_id) return 'closed';
+  try {
+    await stripe.checkout.sessions.expire(order.stripe_session_id);
+    return 'closed';
+  } catch (err) {
+    const session = await stripe.checkout.sessions.retrieve(order.stripe_session_id);
+    if (session.status === 'expired') return 'closed';
+    if (session.status === 'complete') {
+      if (session.payment_status === 'paid') await applyPaidSession(session);
+      return 'paid';
+    }
+    throw err;
+  }
+}
+
+// The register asks every 2 seconds. Normally the webhook marks the sale
+// paid; this also asks Stripe directly (at most every 5 seconds a sale),
+// so a slow or missing webhook never leaves the cashier waiting.
+const lastLook = new Map();
+async function checkBoothCheckout(order) {
+  if (!stripe || !order.stripe_session_id) return;
+  const now = Date.now();
+  if (now - (lastLook.get(order.id) || 0) < 5000) return;
+  lastLook.set(order.id, now);
+  if (lastLook.size > 500) lastLook.clear();
+  const session = await stripe.checkout.sessions.retrieve(order.stripe_session_id);
+  if (session.status === 'complete' && session.payment_status === 'paid') await applyPaidSession(session);
 }
 
 /* ---------- STRIPE-RECEIPT ---------- */
@@ -102,29 +145,36 @@ async function webhook(req, res) {
   }
 }
 
+// A paid Checkout session, from the webhook or from asking Stripe. Safe to
+// run twice: markOrderPaid only applies an order once.
+async function applyPaidSession(obj) {
+  const order = await orderById(obj.metadata?.order_id || obj.client_reference_id);
+  if (!order) return console.warn('paid session for unknown order', obj.id);
+  if (order.status === 'paid' || order.status === 'refunded') return; // done already
+  if (obj.amount_total !== order.amount_cents || obj.currency !== config.currency) {
+    // Never trust a mismatch: leave it for the owner to check in Stripe.
+    await query("INSERT INTO ledger (type, order_id, note) VALUES ('note', ?, ?)", [
+      order.id,
+      `Amount mismatch: Stripe ${obj.amount_total} ${obj.currency}, expected ${order.amount_cents} ${config.currency}. Not applied.`,
+    ]);
+    return;
+  }
+  const s = await getSettings();
+  await markOrderPaid(order.id, { paymentIntent: obj.payment_intent, pickupDays: s.pickupDays });
+  const buyer = obj.customer_details?.email;
+  if (buyer) await query('UPDATE orders SET email = COALESCE(email, ?) WHERE id = ?', [String(buyer).toLowerCase().slice(0, 254), order.id]);
+  // Not needed for the sale to count: it runs after the reply, so a slow
+  // call or a missing key permission never holds up the webhook.
+  setImmediate(() => saveStripeReceipt(order.id, obj.payment_intent).catch((err) => console.warn('stripe receipt not saved yet:', err.message)));
+}
+
 async function handle(event) {
   const obj = event.data.object;
   switch (event.type) {
     case 'checkout.session.completed':
     case 'checkout.session.async_payment_succeeded': {
       if (obj.payment_status !== 'paid') return; // some methods finish later
-      const order = await orderById(obj.metadata?.order_id || obj.client_reference_id);
-      if (!order) return console.warn('paid session for unknown order', obj.id);
-      if (obj.amount_total !== order.amount_cents || obj.currency !== config.currency) {
-        // Never trust a mismatch: leave it for the owner to check in Stripe.
-        await query("INSERT INTO ledger (type, order_id, note) VALUES ('note', ?, ?)", [
-          order.id,
-          `Amount mismatch: Stripe ${obj.amount_total} ${obj.currency}, expected ${order.amount_cents} ${config.currency}. Not applied.`,
-        ]);
-        return;
-      }
-      const s = await getSettings();
-      await markOrderPaid(order.id, { paymentIntent: obj.payment_intent, pickupDays: s.pickupDays });
-      const buyer = obj.customer_details?.email;
-      if (buyer) await query('UPDATE orders SET email = COALESCE(email, ?) WHERE id = ?', [String(buyer).toLowerCase().slice(0, 254), order.id]);
-      // Not needed for the sale to count: it runs after the reply, so a slow
-      // call or a missing key permission never holds up the webhook.
-      setImmediate(() => saveStripeReceipt(order.id, obj.payment_intent).catch((err) => console.warn('stripe receipt not saved yet:', err.message)));
+      await applyPaidSession(obj);
       return;
     }
     case 'charge.succeeded':
@@ -156,4 +206,4 @@ async function handle(event) {
   }
 }
 
-module.exports = { paymentMode, createCheckout, webhook, saveStripeReceipt };
+module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, webhook, saveStripeReceipt };

@@ -79,15 +79,16 @@ async function sendCashReceipt(orderId) {
   return r;
 }
 
-// The free patty code a staff member sent from the register.
+// A free patty given at the counter from the register ("email and redeem"):
+// the code is already used, so this email is their record of it.
 function sendFreeCode(voucher) {
   return email.send({
     to: voucher.email,
-    subject: 'Your free patty code',
+    subject: 'Your free patty from Patty Pay',
     devLog: true,
     heading: 'a stranger paid for your patty.',
-    paragraphs: ['show this code at the patty pay counter.'],
-    block: email.codeBlock({ code: voucher.code, note: 'works once · until 11:59 pm tonight' }),
+    paragraphs: ['it was handed to you at the patty pay counter. this email is your record of it: there is nothing more to do.'],
+    block: email.codeBlock({ code: voucher.code, note: 'given at the counter · already used' }),
     footer: ["you got this because you asked for a free patty at the booth. we don't use your email for anything else."],
   });
 }
@@ -156,7 +157,7 @@ async function detail(no, { refreshStripe } = {}) {
   if (!o) return null;
   // Stripe gives its receipt number a moment after the payment: fetch it
   // the first time someone opens the receipt, if the webhook didn't get it.
-  if (refreshStripe && o.channel === 'online' && o.stripe_payment_intent && !o.stripe_receipt_no) {
+  if (refreshStripe && o.channel !== 'cash' && o.stripe_payment_intent && !o.stripe_receipt_no) {
     await refreshStripe(o.id, o.stripe_payment_intent).catch(() => {});
     [o] = await query(`SELECT o.*, ${FULL_NAME_SQL('u')} AS cashier, ${GIFT_SQL} FROM orders o LEFT JOIN users u ON u.id = o.recorded_by WHERE o.id = ?`, [o.id]);
   }
@@ -204,7 +205,7 @@ async function detail(no, { refreshStripe } = {}) {
     amountCents: o.amount_cents,
     email: maskEmail(o.email),
     receiptSentAt: o.receipt_sent_at,
-    stripe: o.channel === 'online' ? { receiptNo: o.stripe_receipt_no, url: o.stripe_receipt_url, paymentId: o.stripe_payment_intent } : null,
+    stripe: o.channel !== 'cash' ? { receiptNo: o.stripe_receipt_no, url: o.stripe_receipt_url, paymentId: o.stripe_payment_intent } : null,
     pickup: pickup ? { code: pickup.code, status: pickup.status, at: pickup.closed_at, until: pickup.expires_at, by: pickup.by_name || null } : null,
     gifts,
     giftCounts: giftCounts(o),

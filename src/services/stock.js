@@ -58,9 +58,17 @@ const drinkView = (d) => ({
   left: d.stock > 0 && d.stock <= d.warn_at ? d.stock : null,
 });
 
+// Drinks in a scan to pay sale whose QR is still up are kept aside, so
+// another sale can't take the last one while the customer pays.
+const HELD_DRINKS_SQL = `(SELECT COALESCE(SUM(od.qty), 0) FROM order_drinks od JOIN orders o ON o.id = od.order_id
+                           WHERE od.drink_id = d.id AND o.channel = 'booth' AND o.status = 'pending' AND o.hold_until > NOW())`;
+const HELD_PATTIES_SQL = `(SELECT COALESCE(SUM(self_qty + gift_qty), 0) FROM orders
+                            WHERE channel = 'booth' AND status = 'pending' AND hold_until > NOW())`;
+const unheld = (d) => ({ ...d, stock: d.stock - Number(d.held || 0) });
+
 async function drinksForSale() {
-  const rows = await query('SELECT * FROM drinks WHERE on_sale = 1 ORDER BY brand, flavour');
-  return rows.map(drinkView);
+  const rows = await query(`SELECT d.*, ${HELD_DRINKS_SQL} AS held FROM drinks d WHERE d.on_sale = 1 ORDER BY d.brand, d.flavour`);
+  return rows.map((d) => drinkView(unheld(d)));
 }
 
 async function pattyStock(q = query) {
@@ -70,15 +78,17 @@ async function pattyStock(q = query) {
 
 // Patties that can still be sold: the stock count, less the patties already
 // owed (waiting in the pool for free claims, and online pickups not
-// collected yet). null = stock not counted yet, so no limit.
+// collected yet, and scan to pay sales whose QR is up). null = stock not
+// counted yet, so no limit.
 async function pattiesLeft(q = query) {
   const [r] = await q(
     `SELECT p.stock, p.patties,
-            (SELECT COALESCE(SUM(qty), 0) FROM vouchers WHERE kind = 'pickup' AND status = 'pending' AND expires_at > NOW()) AS pickups
+            (SELECT COALESCE(SUM(qty), 0) FROM vouchers WHERE kind = 'pickup' AND status = 'pending' AND expires_at > NOW()) AS pickups,
+            ${HELD_PATTIES_SQL} AS held
        FROM pool p WHERE p.id = 1`,
   );
   if (r.stock === null) return null;
-  return Math.max(0, r.stock - r.patties - Number(r.pickups));
+  return Math.max(0, r.stock - r.patties - Number(r.pickups) - Number(r.held));
 }
 
 // Throws if an order would sell more patties than are left.
@@ -103,8 +113,8 @@ async function priceDrinks(items, q = query) {
   }
   for (const [id, n] of want) if (!n) want.delete(id);
   if (!want.size) return [];
-  const rows = await q(`SELECT * FROM drinks WHERE id IN (${[...want.keys()].map(() => '?').join(', ')})`, [...want.keys()]);
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const rows = await q(`SELECT d.*, ${HELD_DRINKS_SQL} AS held FROM drinks d WHERE d.id IN (${[...want.keys()].map(() => '?').join(', ')})`, [...want.keys()]);
+  const byId = new Map(rows.map((r) => [r.id, unheld(r)]));
   const out = [];
   for (const [id, qty] of want) {
     const d = byId.get(id);
@@ -162,6 +172,14 @@ async function takePatties(q, n, { kind, actorId }) {
   const after = Math.max(0, p.stock - n);
   await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
   await log(q, { kind, delta: after - p.stock, after, actorId });
+}
+
+// A free patty that didn't go out after all goes back on the shelf.
+async function returnPatties(q, n, { kind, actorId }) {
+  const [p] = await q('SELECT stock FROM pool WHERE id = 1');
+  if (p.stock === null || n <= 0) return;
+  await q('UPDATE pool SET stock = ? WHERE id = 1', [p.stock + n]);
+  await log(q, { kind, delta: n, after: p.stock + n, actorId });
 }
 
 // ---------------------------------------------------------------- dashboard: menu & stock
@@ -357,6 +375,7 @@ module.exports = {
   takeDrinks,
   returnDrinks,
   takePatties,
+  returnPatties,
   menuOverview,
   changeStock,
   addDrink,

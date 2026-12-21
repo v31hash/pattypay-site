@@ -80,7 +80,7 @@ router.get('/order/:id', async (req, res) => {
   if (!UUID.test(req.params.id)) throw new HttpError(404, 'Not found.');
   const [o] = await query(
     `SELECT id, receipt_no, channel, status, self_qty, gift_qty, price_cents, amount_cents, paid_at FROM orders
-      WHERE id = ? AND channel = 'online' AND created_at > NOW() - INTERVAL 60 DAY`,
+      WHERE id = ? AND channel IN ('online', 'booth') AND created_at > NOW() - INTERVAL 60 DAY`,
     [req.params.id],
   );
   if (!o) throw new HttpError(404, 'Not found.');
@@ -92,6 +92,7 @@ router.get('/order/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({
     status: o.status,
+    channel: o.channel,
     receipt: receipts.receiptNo(o.receipt_no),
     paidAt: o.paid_at,
     lines: receipts.lines(o, drinks),

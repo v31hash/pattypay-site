@@ -34,7 +34,7 @@
 
         <!-- LAST-SALE: shown for a minute, so the receipt number can be read out -->
         <div class="last-sale hidden" id="lastSale" role="status" aria-live="polite">
-          <b>cash sale recorded · <span class="mono rno" id="lsNo"></span></b>
+          <b><span id="lsTitle">cash sale recorded</span> · <span class="mono rno" id="lsNo"></span></b>
           <span id="lsWhat"></span>
           <span class="small" id="lsEmail"></span>
         </div>
@@ -49,33 +49,84 @@
       </section>
 
       <section class="stack">
-        <div class="card dark stack">
-          <h3>cash sale</h3>
-          <div class="stepper" id="cashSelf">
-            <div class="label"><b>for the customer</b><span>hand it over now</span></div>
-            <div class="ctrl"><button type="button" aria-label="one less">−</button><output>1</output><button type="button" aria-label="one more">+</button></div>
+        <div class="card dark stack" id="saleCard">
+          <!-- SALE-FORM -->
+          <div class="stack" id="saleForm">
+            <h3>new sale</h3>
+            <div class="stepper" id="cashSelf">
+              <div class="label"><b>for the customer</b><span>hand it over now</span></div>
+              <div class="ctrl"><button type="button" aria-label="one less">−</button><output>1</output><button type="button" aria-label="one more">+</button></div>
+            </div>
+            <div class="stepper" id="cashGift">
+              <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
+              <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
+            </div>
+            <div id="drinkArea" class="stack hidden">
+              <p class="small"><b class="display">drinks</b> <span class="muted">· tap to add, tap the number to take one off</span></p>
+              <div class="drink-tiles" id="drinkTiles"></div>
+            </div>
+            <div class="stack hidden" id="payPick">
+              <p class="small"><b class="display">how are they paying?</b></p>
+              <div class="pay-options" role="group" aria-label="how are they paying?">
+                <button type="button" class="pay-option sel" data-pay="cash" aria-pressed="true"><b>cash</b><span>they hand you cash</span></button>
+                <button type="button" class="pay-option" data-pay="card" aria-pressed="false"><b>scan QR</b><span>card, Apple Pay, Google Pay on their phone</span></button>
+              </div>
+            </div>
+            <div class="field receipt-email" id="receiptEmail">
+              <label for="cashEmail">email for a receipt <span class="muted">(optional)</span></label>
+              <input id="cashEmail" type="email" autocomplete="off" inputmode="email" maxlength="254">
+              <span class="small muted">ask "would you like a receipt by email?" leave it empty if not. a receipt is saved either way.</span>
+            </div>
+            <p class="small muted hidden" id="cardNote">no email box: stripe asks for their email on their phone and sends the receipt.</p>
+            <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
+            <button class="btn amber" id="cashGo" type="button">record cash sale</button>
           </div>
-          <div class="stepper" id="cashGift">
-            <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
-            <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
+
+          <!-- SCAN-TO-PAY: the QR, then paid or not paid -->
+          <div class="stack hidden" id="qrPanel">
+            <h3>scan to pay</h3>
+            <div class="qr-layout">
+              <img class="qr-img" id="qrImg" alt="QR code for the customer to scan with their phone camera">
+              <div class="qr-info">
+                <b class="qr-total" id="qrTotal"></b>
+                <span class="small" id="qrWhat"></span>
+                <span class="qr-wait"><i aria-hidden="true"></i> waiting for payment…</span>
+                <span class="qr-time"><b id="qrLeft">5:00</b> left to pay</span>
+              </div>
+            </div>
+            <p class="small muted">turn the screen to the customer. they scan it with their camera and pay on their own phone. this flips to paid by itself. after <span id="qrMinutes">5</span> minutes the QR stops working and the sale is cancelled.</p>
+            <div class="row">
+              <button class="btn" id="qrCancel" type="button">cancel QR code</button>
+              <button class="btn" id="qrCash" type="button">they'll pay cash instead</button>
+            </div>
           </div>
-          <div id="drinkArea" class="stack hidden">
-            <p class="small"><b class="display">drinks</b> <span class="muted">· tap to add, tap the number to take one off</span></p>
-            <div class="drink-tiles" id="drinkTiles"></div>
+
+          <div class="stack hidden" id="qrPaid" role="status" aria-live="polite">
+            <div class="qr-result good">
+              <div class="row between"><b class="qr-result-title" id="qpTitle">paid ✓</b><span class="small"><span class="mono" id="qpNo"></span> · card</span></div>
+              <p id="qpHand"></p>
+              <p class="small" id="qpPool"></p>
+              <p class="small muted">their phone shows "show this to the cashier" with the same receipt number.</p>
+            </div>
+            <button class="btn amber" id="qrNext" type="button">next sale</button>
           </div>
-          <div class="field receipt-email" id="receiptEmail">
-            <label for="cashEmail">email for a receipt <span class="muted">(optional)</span></label>
-            <input id="cashEmail" type="email" autocomplete="off" inputmode="email" maxlength="254">
-            <span class="small muted">ask "would you like a receipt by email?" leave it empty if not. a receipt is saved either way.</span>
+
+          <div class="stack hidden" id="qrGone" role="status" aria-live="polite">
+            <div class="qr-result bad">
+              <b class="qr-result-title">not paid · sale cancelled</b>
+              <p class="small">nothing was charged and nothing left stock.</p>
+            </div>
+            <div class="row">
+              <button class="btn amber" id="qrAgain" type="button">start again with the same order</button>
+              <button class="btn" id="qrNew" type="button">new sale</button>
+            </div>
           </div>
-          <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
-          <button class="btn amber" id="cashGo" type="button">record cash sale</button>
         </div>
 
         <!-- FREE-PATTY-FOR-SOMEONE -->
         <form class="card dark stack" id="giveForm" novalidate autocomplete="off">
           <h3>free patty for someone</h3>
-          <p class="small muted">for someone without a phone handy, or who asks at the counter. they get the code by email and show it like any free code.</p>
+          <p class="small muted">for someone at the counter without a phone handy. one tap emails them the code and redeems it straight away: hand the patty over.</p>
           <div class="field">
             <label for="giveEmail">their email</label>
             <input id="giveEmail" type="email" inputmode="email" maxlength="254">
@@ -86,10 +137,16 @@
           </div>
           <div class="sent hidden" id="giveSent" role="status">
             <b id="giveSentTitle"></b>
-            <span class="small">they show the code at the counter, then you redeem it as usual. it lasts until 11:59 pm tonight.</span>
+            <span id="giveSentHand"></span>
+            <span class="small" id="giveSentTo"></span>
+            <button class="btn small outline" id="putBack" type="button">patty didn't go out? put it back in the pool</button>
           </div>
-          <p class="small muted">one per email a day. a team member's email can't be used, including yours. the code is logged as sent by you.</p>
-          <button class="btn amber" id="giveGo" type="submit" disabled>email them a free patty code</button>
+          <div class="sent back hidden" id="giveBack" role="status">
+            <b id="giveBackTitle"></b>
+            <span class="small">the patty is back in the pool and logged as put back by you. their email can get a free patty again today.</span>
+          </div>
+          <p class="small muted">one per email a day. a team member's email can't be used, including yours. it's logged as given by you.</p>
+          <button class="btn amber" id="giveGo" type="submit" disabled>email and redeem patty code</button>
         </form>
 
         <details class="card dark">

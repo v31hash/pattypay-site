@@ -14,6 +14,7 @@ cPanel with a MySQL database: no Docker, no Redis, no websockets.
 | Sarah, online | Picks 1 for her + 2 for the pool, pays $15 on Stripe. Gets pickup code `M4TXQ2`. | +2 |
 | Cashier | Types `M4TXQ2`, hands Sarah her patty. | no change |
 | Ahmed, in person | Pays $10 cash: 1 for him, 1 for the pool. Cashier taps **record cash sale**. | +1 |
+| Lina, in person, by card | Cashier rings up 1 for her + 1 for the pool, picks **scan QR**, taps **show QR code**. Lina scans it and pays on her own phone. The register flips to paid; her phone shows "show this to the cashier" with the receipt number. | +1 |
 | Mike, needs one | Opens `/free`, types his email, taps the button, gets code `K7QP` (good for 15 minutes). | 1 held |
 | Cashier | Types `K7QP`, gives Mike a patty. | −1 |
 
@@ -27,8 +28,18 @@ so the receipts tab finds a sale by either number, or by its pickup code.
 **Free patty limits.** One free patty per email and one per phone a day (the phone is
 known by a cookie, so a second email on the same phone is refused). No team member's
 email can get one, and a browser signed in to a team account can't claim on `/free`.
-At the register, staff can **email a free patty code** to someone at the booth: the email
-limit still applies, the staff member never sees the code, and it lasts until midnight.
+At the register, **email and redeem patty code** gives a free patty to someone at the
+counter: the code is emailed to them as their record and redeemed at once (it never sits
+in open free codes). The email limit still applies. If the patty doesn't go out, the
+person who gave it can **put it back in the pool** within 10 minutes.
+
+**Scan to pay.** Card sales at the booth need no card reader: the register shows a QR,
+the customer pays on Stripe's page on their own phone (card, Apple Pay, Google Pay), and
+the sale counts only once Stripe confirms it. The QR works for 5 minutes, and the
+cashier can cancel it any time; either way Stripe's page is closed so it can't be paid
+later. While the QR is up, its patties and drinks are kept aside so another sale can't
+take the last one. It uses the same Stripe key and webhook as online orders, and shows
+only when card payments are set up.
 
 **How-to videos.** The account tab (for cashiers: my account) starts with a walkthrough
 video for that person's role: owner (developers see this one too), admin or cashier. They

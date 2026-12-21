@@ -2359,6 +2359,181 @@ body.ink .problem {
 }
 
 /* ------------------------------------------------------------
+   SCAN-TO-PAY
+   Card sales at the booth: the customer scans a QR on the
+   register and pays on their own phone.
+   ------------------------------------------------------------ */
+.pay-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pay-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 64px;
+  padding: 10px 12px;
+  font: 600 0.8rem var(--body);
+  text-align: left;
+  color: var(--cream);
+  background: transparent;
+  border: 3px solid var(--cream);
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.pay-option b {
+  font: 700 1.05rem var(--display);
+}
+
+.pay-option.sel {
+  color: var(--ink);
+  background: var(--cream);
+}
+
+.qr-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) 1fr;
+  gap: 18px;
+  align-items: center;
+}
+
+.qr-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #ffffff;
+  border-radius: 14px;
+}
+
+.qr-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qr-total {
+  font: 700 2.6rem/1 var(--display);
+}
+
+.qr-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 1.05rem var(--display);
+  color: var(--amber);
+}
+
+.qr-wait i {
+  width: 12px;
+  height: 12px;
+  background: var(--amber);
+  border-radius: 99px;
+  animation: qr-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes qr-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-wait i {
+    animation: none;
+  }
+}
+
+.qr-time b {
+  font: 700 1.05rem var(--display);
+}
+
+.qr-time.low b {
+  color: var(--chilli);
+}
+
+.qr-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 14px;
+}
+
+.qr-result p {
+  margin: 0;
+}
+
+.qr-result.good {
+  border: 3px solid #2fa36b;
+}
+
+.qr-result.bad {
+  border: 3px solid var(--chilli);
+}
+
+.qr-result-title {
+  font: 700 1.6rem var(--display);
+}
+
+.qr-result.good .qr-result-title {
+  color: #2fa36b;
+}
+
+.qr-result.bad .qr-result-title {
+  font-size: 1.25rem;
+  color: #ffb4a6;
+}
+
+@media (max-width: 560px) {
+  .qr-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .qr-img {
+    max-width: 260px;
+    margin: 0 auto;
+  }
+}
+
+/* ------------------------------------------------------------
+   FREE-PATTY-AT-THE-COUNTER
+   "Email and redeem", and putting a patty back.
+   ------------------------------------------------------------ */
+.sent.back {
+  border-color: var(--amber);
+}
+
+.sent #putBack {
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------
+   PAID-PAGE
+   The customer's phone after scan to pay.
+   ------------------------------------------------------------ */
+.paid-pill {
+  display: inline-block;
+  padding: 6px 14px;
+  font: 700 0.95rem var(--display);
+  color: var(--leaf);
+  background: #e7f5ec;
+  border: 2px solid var(--leaf);
+  border-radius: 99px;
+}
+
+.show-cashier-title {
+  margin: 0;
+  font: 700 1.4rem var(--display);
+}
+
+/* ------------------------------------------------------------
    HELP-VIDEO
    The how-to video at the top of the account tab.
    ------------------------------------------------------------ */

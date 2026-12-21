@@ -147,26 +147,42 @@ const ok = (r, label) => {
     assert.equal((await cashier('/api/claim', { method: 'POST', body: { email: 'friend@example.com' } })).status, 403, 'signed-in staff blocked');
     console.log('ok  free limits: one per email, one per phone, no staff');
 
-    // Staff email a code to someone at the booth
-    const sent = ok(await cashier('/api/register/free-code', { method: 'POST', body: { email: 'jamal@example.com' } }), 'free code emailed');
+    // Staff give a free patty at the counter: emailed and redeemed at once
+    const freeBefore = ok(await cashier('/api/register/state'), 'state').pool.available;
+    const sent = ok(await cashier('/api/register/free-code', { method: 'POST', body: { email: 'jamal@example.com' } }), 'free patty given at the counter');
     assert.equal(sent.sentTo, 'j***@example.com');
-    assert.equal(sent.code, undefined, "staff don't see the code");
+    assert.match(sent.code, /^[A-Z0-9]{4}$/);
+    let fs1 = ok(await cashier('/api/register/state'), 'state');
+    assert.equal(fs1.pool.available, freeBefore - 1, 'redeemed straight away');
+    assert.ok(!fs1.vouchers.some((v) => v.code === sent.code), 'not in open free codes');
+    assert.ok(fs1.activity.some((a) => a.type === 'redeem' && a.note === 'counter' && a.code === sent.code), 'logged as given at the counter');
+    assert.equal((await cashier('/api/register/redeem', { method: 'POST', body: { code: sent.code } })).status, 404, 'code already used');
+    // The patty didn't go out: only the one who gave it can put it back
+    assert.equal((await owner(`/api/register/free/${sent.voucherId}/put-back`, { method: 'POST' })).status, 409, 'someone else cannot put it back');
+    ok(await cashier(`/api/register/free/${sent.voucherId}/put-back`, { method: 'POST' }), 'put back');
+    fs1 = ok(await cashier('/api/register/state'), 'state');
+    assert.equal(fs1.pool.available, freeBefore, 'back in the pool');
+    assert.ok(fs1.activity.some((a) => a.type === 'putback' && a.code === sent.code), 'put back is logged');
+    assert.equal((await cashier(`/api/register/free/${sent.voucherId}/put-back`, { method: 'POST' })).status, 409, 'only once');
+    // Putting it back frees the email for today
+    const sent2 = ok(await cashier('/api/register/free-code', { method: 'POST', body: { email: 'jamal@example.com' } }), 'given again after put back');
+    assert.notEqual(sent2.code, sent.code);
     assert.equal((await cashier('/api/register/free-code', { method: 'POST', body: { email: 'jamal@example.com' } })).status, 429, 'one per email');
     assert.equal((await cashier('/api/register/free-code', { method: 'POST', body: { email: 'carl@example.com' } })).status, 403, 'not to themselves');
     assert.equal((await cashier('/api/register/free-code', { method: 'POST', body: { email: 'olivia@example.com' } })).status, 403, 'not to any team member');
     assert.equal((await client()('/api/claim', { method: 'POST', body: { email: 'jamal@example.com' } })).status, 429, 'emailed code counts for the day');
-    console.log('ok  free code emailed by staff');
+    console.log('ok  free patty given at the counter, and put back');
 
     // Receipts and where the gifts went (oldest gift first)
     const list = ok(await owner('/api/admin/receipts'), 'receipts').receipts;
     assert.equal(list.length, 2);
     const online = list.find((r) => r.channel === 'online');
-    assert.deepEqual(online.gifts, { given: 1, held: 1, waiting: 0, takenBack: 0 }, 'free claim and emailed code both came from the online gifts');
+    assert.deepEqual(online.gifts, { given: 2, held: 0, waiting: 0, takenBack: 0 }, 'free claim and the counter patty both came from the online gifts');
     assert.equal(list.find((r) => r.channel === 'cash').gifts.waiting, 3);
     const det = ok(await owner(`/api/admin/receipts/${online.no}`), 'receipt detail');
-    assert.deepEqual(det.gifts.map((g) => g.state), ['given', 'held']);
+    assert.deepEqual(det.gifts.map((g) => g.state), ['given', 'given']);
     assert.equal(det.gifts[0].email, 's***@example.com', 'claimer email masked');
-    assert.ok(det.gifts[1].sentBy, 'emailed code shows who sent it');
+    assert.ok(det.gifts[1].sentBy, 'the counter patty shows who gave it');
     assert.equal(ok(await owner(`/api/admin/receipts?q=${online.receipt}`), 'search').receipts.length, 1, 'search by R-number');
     assert.equal(ok(await owner(`/api/admin/receipts?q=${o.pickup.code}`), 'search').receipts[0].no, online.no, 'search by pickup code');
     assert.equal((await cashier('/api/admin/receipts')).status, 403, 'cashiers do not see receipts');
@@ -201,6 +217,50 @@ const ok = (r, label) => {
     assert.equal((await owner('/api/admin/adjust', { method: 'POST', body: { patties: -1, note: 'test' } })).status, 409);
     ok(await owner('/api/admin/adjust', { method: 'POST', body: { patties: 2, note: 'counted extra' } }), 'adjust');
     console.log('ok  pool adjust');
+
+    // Scan to pay: a QR on the register, paid on the customer's phone
+    let rs = ok(await cashier('/api/register/state'), 'state');
+    assert.equal(rs.canScanToPay, true, 'demo payments count as set up');
+    assert.equal(rs.qrMinutes, 5);
+    const poolBefore = rs.pool.available;
+    const sale = ok(await cashier('/api/register/qr', { method: 'POST', body: { selfQty: 1, giftQty: 1 } }), 'show QR');
+    assert.equal(sale.status, 'waiting');
+    assert.ok(sale.secondsLeft > 280 && sale.secondsLeft <= 300, `5 minutes to pay, got ${sale.secondsLeft}`);
+    assert.equal(ok(await cashier('/api/register/state'), 'state').openQr, sale.id, 'comes back after a reload');
+    const svg = await fetch(`${BASE}/api/register/qr/${sale.id}/code.svg`, { headers: { Cookie: '' } });
+    assert.equal(svg.status, 401, 'QR image needs sign-in');
+    const img = await cashier(`/api/register/qr/${sale.id}/code.svg`);
+    assert.ok(String(img.data).startsWith('<svg'), 'QR is an svg');
+    const hop = await fetch(`${BASE}/q/${sale.id}`, { redirect: 'manual' });
+    assert.equal(hop.status, 303);
+    assert.ok(hop.headers.get('location').includes(`/paid?o=${sale.id}`), 'the QR link goes on to the payment page');
+    assert.equal(ok(await anon(`/api/order/${sale.id}`), 'order').status, 'pending');
+    assert.equal(ok(await cashier(`/api/register/qr/${sale.id}`), 'check').status, 'waiting');
+    ok(await anon(`/api/order/${sale.id}/demo-pay`, { method: 'POST' }), 'customer pays');
+    const paidSale = ok(await cashier(`/api/register/qr/${sale.id}`), 'check');
+    assert.equal(paidSale.status, 'paid', 'flips to paid');
+    assert.match(paidSale.receipt, /^R-\d+$/);
+    assert.equal(paidSale.poolAvailable, poolBefore + 1, 'gift went into the pool');
+    const phonePage = ok(await anon(`/api/order/${sale.id}`), 'paid page');
+    assert.equal(phonePage.receipt, paidSale.receipt, 'phone shows the same receipt number');
+    assert.equal(phonePage.channel, 'booth');
+    rs = ok(await cashier('/api/register/state'), 'state');
+    assert.equal(rs.openQr, null);
+    assert.ok(rs.activity.some((a) => a.type === 'sale' && a.channel === 'booth'), 'sold by QR in activity');
+    const boothReceipt = ok(await owner(`/api/admin/receipts?q=${paidSale.receipt}`), 'search').receipts[0];
+    assert.equal(boothReceipt.channel, 'booth');
+    // Cancel: nothing charged, nothing taken, no receipt number
+    const sale2 = ok(await cashier('/api/register/qr', { method: 'POST', body: { selfQty: 2, giftQty: 0 } }), 'show QR');
+    const gone = ok(await cashier(`/api/register/qr/${sale2.id}/cancel`, { method: 'POST' }), 'cancel');
+    assert.equal(gone.status, 'cancelled');
+    assert.equal(gone.receipt, undefined);
+    const hop2 = await fetch(`${BASE}/q/${sale2.id}`, { redirect: 'manual' });
+    assert.equal(hop2.headers.get('location'), `/paid?o=${sale2.id}`, 'a cancelled QR no longer reaches the payment page');
+    rs = ok(await cashier('/api/register/state'), 'state');
+    assert.ok(rs.activity.some((a) => a.type === 'qrcancel'), 'cancel is logged');
+    assert.equal((await cashier('/api/register/qr', { method: 'POST', body: { selfQty: 0, giftQty: 0 } })).status, 400, 'empty sale');
+    assert.equal((await anon('/api/register/qr', { method: 'POST', body: { selfQty: 1, giftQty: 0 } })).status, 401, 'team only');
+    console.log('ok  scan to pay: QR, paid, cancelled');
 
     // Paused cashier loses access at once
     const users = ok(await owner('/api/admin/team'), 'team').users;

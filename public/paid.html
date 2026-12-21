@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Paid at the Booth</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#FFF1D6">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css?v=dev">
+</head>
+<body>
+  <main class="wrap narrow">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/patty.svg" alt=""> patty pay</a>
+    </header>
+
+    <section class="stack center" id="waiting">
+      <img class="mascot big" src="/img/mascot.svg" alt="">
+      <h1>confirming your payment…</h1>
+      <p class="muted">this takes a few seconds. keep this page open.</p>
+      <button class="btn amber hidden" id="demoPay" type="button">pay (demo)</button>
+    </section>
+
+    <section class="stack center hidden" id="notYet">
+      <h1>not paid yet.</h1>
+      <p>nothing was charged. go back to finish paying, or ask the cashier.</p>
+      <a class="btn amber" id="backToPay" href="/">back to paying</a>
+    </section>
+
+    <section class="stack center hidden" id="done">
+      <span class="paid-pill">paid ✓ at the booth</span>
+      <h1 id="doneTitle">you're a legend.</h1>
+      <p id="giftLine" class="hidden"></p>
+
+      <div class="card stack show-cashier">
+        <p class="show-cashier-title">show this to the cashier</p>
+        <p class="pickup-code" id="rBig">R-0000</p>
+        <p class="small muted" id="handLine"></p>
+      </div>
+
+      <div class="receipt hidden" id="receipt">
+        <div class="receipt-head">
+          <b>receipt <span class="mono rno" id="rNo"></span></b>
+          <span class="small muted" id="rWhen"></span>
+        </div>
+        <div id="rLines"></div>
+        <p class="small muted">paid by card. stripe emails a receipt to the address you gave when paying.</p>
+      </div>
+    </section>
+
+    <section class="stack center hidden" id="problem">
+      <h1>hmm.</h1>
+      <p id="problemText">we couldn't find that payment.</p>
+      <p class="small muted">nothing was charged. ask the cashier for a new QR code.</p>
+    </section>
+  </main>
+  <script src="/js/common.js?v=dev"></script>
+  <script src="/js/paid.js?v=dev"></script>
+</body>
+</html>

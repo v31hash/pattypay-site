@@ -96,6 +96,22 @@ app.get('/reset', page('reset.html'));
 app.get('/forgot', page('reset.html'));
 app.get('/new-password', page('new-password.html'));
 app.get('/privacy', page('privacy.html'));
+app.get('/paid', page('paid.html'));
+
+// Scan to pay: the QR on the register points here. While the sale is open
+// the phone goes on to Stripe's page; after that, to the paid page, which
+// says whether it went through.
+const SALE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+app.get('/q/:id', async (req, res) => {
+  if (!SALE_ID.test(req.params.id)) return res.status(404).sendFile(path.join(publicDir, '404.html'));
+  const [o] = await query(
+    `SELECT id, checkout_url, (status = 'pending' AND hold_until > NOW()) AS open FROM orders WHERE id = ? AND channel = 'booth'`,
+    [req.params.id],
+  );
+  if (!o) return res.status(404).sendFile(path.join(publicDir, '404.html'));
+  res.set('Cache-Control', 'no-store');
+  res.redirect(303, o.open && o.checkout_url ? o.checkout_url : `/paid?o=${o.id}`);
+});
 app.use(
   express.static(publicDir, {
     index: false,

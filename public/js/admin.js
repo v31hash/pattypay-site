@@ -100,7 +100,7 @@
           { class: open ? 'open' : '' },
           el('td', {}, el('span', { class: 'mono rno', text: r.receipt })),
           el('td', { text: dateTime(r.paidAt) }),
-          el('td', { text: r.channel === 'online' ? 'online' : `cash${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
+          el('td', { text: r.channel === 'online' ? 'online' : `${r.channel === 'booth' ? 'card at booth' : 'cash'}${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
           el('td', { text: r.what }),
           el('td', {}, el('b', { text: money(r.amountCents, d.currency) }), r.status === 'refunded' ? el('span', { class: 'pill ref', text: 'refunded' }) : null),
           el('td', {}, ...giftPills(r)),
@@ -135,8 +135,8 @@
     const r = await api(`/api/admin/receipts/${no}`);
     const cur = r.currency;
     const meta = [];
-    if (r.channel === 'online') {
-      meta.push(el('b', { text: 'paid by card through stripe' }));
+    if (r.channel !== 'cash') {
+      meta.push(el('b', { text: r.channel === 'booth' ? `paid by card at the booth (scan to pay)${r.cashier ? ` · ${r.cashier}` : ''}` : 'paid by card through stripe' }));
       meta.push(el('span', {}, 'stripe receipt number: ', r.stripe.receiptNo ? el('span', { class: 'mono', text: r.stripe.receiptNo }) : 'not given by stripe yet'));
       const link = r.stripe.url ? el('a', { href: r.stripe.url, target: '_blank', rel: 'noopener', text: "view stripe's receipt ↗" }) : null;
       meta.push(el('span', {}, link, link && r.email ? ' · ' : '', r.email ? `emailed by stripe to ${r.email}` : ''));

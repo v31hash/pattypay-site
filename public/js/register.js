@@ -7,8 +7,9 @@
   const { $, el, api, money, toast, poll, stepper, plural, time, activityLine } = PP;
   const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   let state = null;
-  const cashDrinks = new Map(); // drink id -> how many in this cash sale
+  const cashDrinks = new Map(); // drink id -> how many in this sale
   let started = false;
+  let payBy = 'cash'; // 'cash' or 'card' (scan to pay)
 
   // Patties for the customer + for the pool can't go past the patties left.
   let capping = false;
@@ -30,22 +31,58 @@
   const chosen = () => (state ? state.drinks.filter((d) => cashDrinks.get(d.id) > 0).map((d) => ({ ...d, qty: cashDrinks.get(d.id) })) : []);
   const drinkName = (d) => `${d.brand} ${d.flavour}`;
 
-  /* ---------- CASH-SALE ---------- */
+  // "1 for them + 1 for the pool + 2 Coca-Cola Classic"
+  function saleWhat(selfQty, giftQty, drinks) {
+    const parts = [];
+    if (selfQty) parts.push(`${selfQty} for them`);
+    if (giftQty) parts.push(`${giftQty} for the pool`);
+    for (const d of drinks) parts.push(`${d.qty} ${d.name || drinkName(d)}`);
+    return parts.join(' + ');
+  }
+
+  // What to hand over: the customer's patties and drinks, not the pool's.
+  function handOver(selfQty, drinks) {
+    return [selfQty ? plural(selfQty, 'patty', 'patties') : '', ...drinks.map((d) => `${d.qty} ${d.name || drinkName(d)}`)].filter(Boolean).join(' + ');
+  }
+
+  /* ---------- SALE ---------- */
   function updateCash() {
     if (!state) return;
     const n = cashSelf.value + cashGift.value;
     const drinks = chosen();
-    const parts = [];
-    if (cashSelf.value) parts.push(`${cashSelf.value} for them`);
-    if (cashGift.value) parts.push(`${cashGift.value} for the pool`);
-    for (const d of drinks) parts.push(`${d.qty} ${drinkName(d)}`);
     const total = n * state.priceCents + drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
-    $('#cashSummary').textContent = parts.join(' + ') || 'add a patty or a drink';
+    $('#cashSummary').textContent = saleWhat(cashSelf.value, cashGift.value, drinks) || 'add a patty or a drink';
     $('#cashTotal').textContent = money(total, state.currency);
-    const email = $('#cashEmail').value.trim();
+    const email = payBy === 'cash' ? $('#cashEmail').value.trim() : '';
     $('#cashGo').disabled = (n < 1 && !drinks.length) || (email !== '' && !EMAIL_OK.test(email));
   }
   $('#cashEmail').addEventListener('input', updateCash);
+
+  /* ---------- PAY-BY ---------- */
+  // Cash or scan QR. The receipt email box is for cash only: for a card,
+  // Stripe asks for their email on their phone.
+  function setPayBy(how) {
+    payBy = state && state.canScanToPay ? how : 'cash';
+    for (const b of document.querySelectorAll('.pay-option')) {
+      const on = b.dataset.pay === payBy;
+      b.classList.toggle('sel', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    $('#receiptEmail').classList.toggle('hidden', !(state && state.canEmail) || payBy !== 'cash');
+    $('#cardNote').classList.toggle('hidden', payBy !== 'card');
+    $('#cashGo').textContent = payBy === 'card' ? 'show QR code' : 'record cash sale';
+    updateCash();
+  }
+  for (const b of document.querySelectorAll('.pay-option')) b.addEventListener('click', () => setPayBy(b.dataset.pay));
+
+  function resetSale() {
+    cashSelf.set(1);
+    cashGift.set(0);
+    cashDrinks.clear();
+    $('#cashEmail').value = '';
+    if (state) renderDrinks(state);
+    setPayBy('cash');
+  }
 
   /* ---------- DRINKS ---------- */
   // One button per drink: tap to add one, tap the red number to take one off.
@@ -96,8 +133,12 @@
   /* ---------- SCREEN ---------- */
   function render(s) {
     state = s;
-    $('#receiptEmail').classList.toggle('hidden', !s.canEmail);
+    $('#payPick').classList.toggle('hidden', !s.canScanToPay);
+    if (!s.canScanToPay && payBy === 'card') payBy = 'cash';
+    $('#receiptEmail').classList.toggle('hidden', !s.canEmail || payBy !== 'cash');
     $('#giveForm').classList.toggle('hidden', !s.canEmail);
+    $('#qrMinutes').textContent = s.qrMinutes;
+    if (s.openQr && !qr.id) resumeQr(s.openQr);
     $('#who').textContent = `${s.user.name} · ${s.user.role}`;
     $('#available').textContent = s.pool.available;
     $('#stockLine').textContent =
@@ -153,6 +194,7 @@
   });
 
   $('#cashGo').addEventListener('click', async () => {
+    if (payBy === 'card') return startQr();
     const selfQty = cashSelf.value;
     const giftQty = cashGift.value;
     const drinks = chosen();
@@ -166,11 +208,9 @@
         method: 'POST',
         body: { selfQty, giftQty, email, drinks: drinks.map((d) => ({ id: d.id, qty: d.qty })) },
       });
-      showLastSale(r);
-      cashSelf.set(1);
-      cashGift.set(0);
-      cashDrinks.clear();
-      $('#cashEmail').value = '';
+      showLastSale({ ...r, title: 'cash sale recorded' });
+      resetSale();
+      endPutBack();
       refresh().catch(() => {});
     } catch (err) {
       toast(err.message, 'bad');
@@ -180,12 +220,160 @@
   // The last sale stays up for a minute, so the cashier can read out the
   // receipt number if asked.
   function showLastSale(r) {
+    $('#lsTitle').textContent = r.title;
     $('#lsNo').textContent = r.receipt;
     $('#lsWhat').textContent = `${money(r.amountCents, state.currency)} · ${r.lines.join(' + ')}`;
-    $('#lsEmail').textContent = !r.email ? 'no receipt email' : r.emailed ? `receipt emailed to ${r.email}` : `the receipt email to ${r.email} didn't send. the receipt is saved.`;
+    $('#lsEmail').textContent = r.card
+      ? 'paid by card. stripe emails their receipt.'
+      : !r.email
+        ? 'no receipt email'
+        : r.emailed
+          ? `receipt emailed to ${r.email}`
+          : `the receipt email to ${r.email} didn't send. the receipt is saved.`;
     $('#lastSale').classList.remove('hidden');
     clearTimeout(showLastSale.t);
     showLastSale.t = setTimeout(() => $('#lastSale').classList.add('hidden'), 60000);
+  }
+
+  /* ---------- SCAN-TO-PAY ---------- */
+  // The register shows a QR; the customer pays on their own phone. This
+  // checks with the server every 2 seconds and flips to paid once Stripe
+  // confirms. After the time runs out the server cancels the sale.
+  const qr = { id: null, endsAt: 0, poll: null, tick: null, busy: false };
+
+  function showPanel(which) {
+    for (const p of ['saleForm', 'qrPanel', 'qrPaid', 'qrGone']) $(`#${p}`).classList.toggle('hidden', p !== which);
+  }
+
+  function stopQr() {
+    clearInterval(qr.poll);
+    clearInterval(qr.tick);
+    qr.poll = null;
+    qr.tick = null;
+  }
+
+  function tick() {
+    const left = Math.max(0, Math.round((qr.endsAt - Date.now()) / 1000));
+    $('#qrLeft').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    $('.qr-time').classList.toggle('low', left <= 60);
+    if (!left) checkQr();
+  }
+
+  function showQr(v) {
+    qr.id = v.id;
+    qr.endsAt = Date.now() + v.secondsLeft * 1000;
+    $('#qrImg').src = `/api/register/qr/${encodeURIComponent(v.id)}/code.svg`;
+    $('#qrTotal').textContent = money(v.amountCents, state.currency);
+    $('#qrWhat').textContent = saleWhat(v.selfQty, v.giftQty, v.drinks);
+    showPanel('qrPanel');
+    stopQr();
+    tick();
+    qr.tick = setInterval(tick, 1000);
+    qr.poll = setInterval(checkQr, 2000);
+  }
+
+  // Where the sale stands now: waiting, paid or cancelled.
+  function applyQr(v) {
+    if (v.id !== qr.id) return;
+    if (v.status === 'waiting') return;
+    stopQr();
+    if (v.status === 'paid') showQrPaid(v);
+    else showPanel('qrGone');
+    refresh().catch(() => {});
+  }
+
+  async function checkQr() {
+    if (!qr.id || qr.busy) return;
+    qr.busy = true;
+    try {
+      applyQr(await api(`/api/register/qr/${encodeURIComponent(qr.id)}`));
+    } catch {
+      // a dropped connection: try again on the next check
+    } finally {
+      qr.busy = false;
+    }
+  }
+
+  async function startQr() {
+    $('#cashGo').disabled = true;
+    try {
+      const v = await api('/api/register/qr', {
+        method: 'POST',
+        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })) },
+      });
+      showQr(v);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    updateCash();
+  }
+
+  async function resumeQr(id) {
+    qr.id = id;
+    try {
+      const v = await api(`/api/register/qr/${encodeURIComponent(id)}`);
+      if (v.status === 'waiting') showQr(v);
+      else qr.id = null;
+    } catch {
+      qr.id = null;
+    }
+  }
+
+  function showQrPaid(v) {
+    const hand = handOver(v.selfQty, v.drinks);
+    $('#qpTitle').textContent = `paid ✓ ${money(v.amountCents, state.currency)}`;
+    $('#qpNo').textContent = v.receipt;
+    $('#qpHand').textContent = hand ? `hand over: ${hand}` : 'nothing to hand over: it was all for the pool.';
+    $('#qpPool').textContent = v.giftQty ? `+${v.giftQty} into the pool. there are now ${v.poolAvailable} waiting.` : '';
+    showPanel('qrPaid');
+    showLastSale({ title: 'card sale paid', receipt: v.receipt, amountCents: v.amountCents, lines: [saleWhat(v.selfQty, v.giftQty, v.drinks)], card: true });
+    endPutBack();
+  }
+
+  // Cancel the QR. If they paid at that very moment, it shows as paid.
+  async function cancelQr() {
+    stopQr();
+    try {
+      const v = await api(`/api/register/qr/${encodeURIComponent(qr.id)}/cancel`, { method: 'POST' });
+      if (v.status === 'waiting') return showQr(v);
+      return v;
+    } catch (err) {
+      toast(err.message, 'bad');
+      qr.poll = setInterval(checkQr, 2000);
+      qr.tick = setInterval(tick, 1000);
+      return null;
+    }
+  }
+
+  $('#qrCancel').addEventListener('click', async () => {
+    const v = await cancelQr();
+    if (v) applyQr(v);
+  });
+
+  // Same order, paid in cash instead.
+  $('#qrCash').addEventListener('click', async () => {
+    const v = await cancelQr();
+    if (!v) return;
+    if (v.status === 'paid') return applyQr(v);
+    qr.id = null;
+    showPanel('saleForm');
+    setPayBy('cash');
+    refresh().catch(() => {});
+  });
+
+  $('#qrAgain').addEventListener('click', () => {
+    qr.id = null;
+    showPanel('saleForm');
+    setPayBy('card');
+    startQr();
+  });
+
+  for (const b of ['#qrNext', '#qrNew']) {
+    $(b).addEventListener('click', () => {
+      qr.id = null;
+      resetSale();
+      showPanel('saleForm');
+    });
   }
 
   /* ---------- FREE-PATTY-FOR-SOMEONE ---------- */
@@ -196,9 +384,19 @@
     return "couldn't send it.";
   }
 
+  // "Put it back in the pool" stays until the next sale, or for the
+  // minutes the server allows.
+  let given = null;
+  function endPutBack() {
+    clearTimeout(endPutBack.t);
+    given = null;
+    $('#putBack').classList.add('hidden');
+  }
+
   $('#giveEmail').addEventListener('input', () => {
     $('#giveProblem').classList.add('hidden');
     $('#giveSent').classList.add('hidden');
+    $('#giveBack').classList.add('hidden');
     $('#giveGo').disabled = !EMAIL_OK.test($('#giveEmail').value.trim());
   });
 
@@ -210,8 +408,16 @@
     $('#giveProblem').classList.add('hidden');
     try {
       const r = await api('/api/register/free-code', { method: 'POST', body: { email } });
-      $('#giveSentTitle').textContent = `code sent to ${r.sentTo}`;
+      $('#giveSentTitle').textContent = `free patty · ${r.code} ✓ redeemed`;
+      $('#giveSentHand').textContent = `hand over 1 patty now.${r.giftReceipt ? ` it came from ${r.giftReceipt}'s gift.` : ''}`;
+      $('#giveSentTo').textContent = `code emailed to ${r.sentTo} as their record.`;
+      $('#giveBack').classList.add('hidden');
       $('#giveSent').classList.remove('hidden');
+      $('#putBack').classList.remove('hidden');
+      $('#putBack').disabled = false;
+      given = { id: r.voucherId, code: r.code };
+      clearTimeout(endPutBack.t);
+      endPutBack.t = setTimeout(endPutBack, state.putBackMinutes * 60000);
       $('#giveEmail').value = '';
       refresh().catch(() => {});
     } catch (err) {
@@ -219,6 +425,23 @@
       $('#giveProblemText').textContent = err.message;
       $('#giveProblem').classList.remove('hidden');
       $('#giveGo').disabled = false;
+    }
+  });
+
+  $('#putBack').addEventListener('click', async () => {
+    if (!given) return;
+    if (!confirm(`Put ${given.code} back in the pool?\nOnly if the patty didn't go out.`)) return;
+    $('#putBack').disabled = true;
+    try {
+      const r = await api(`/api/register/free/${given.id}/put-back`, { method: 'POST' });
+      endPutBack();
+      $('#giveSent').classList.add('hidden');
+      $('#giveBackTitle').textContent = `${r.code} put back · +1 to the pool`;
+      $('#giveBack').classList.remove('hidden');
+      refresh().catch(() => {});
+    } catch (err) {
+      toast(err.message, 'bad');
+      endPutBack();
     }
   });
 
