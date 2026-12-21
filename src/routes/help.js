@@ -18,7 +18,7 @@ const router = express.Router();
 const DIR = path.join(__dirname, '..', '..', 'videos');
 
 // Bump this when the videos are re-made: everyone sees "new" again.
-const VIDEO_VERSION = '1.4';
+const VIDEO_VERSION = '1.7';
 
 /* ---------- WHICH-VIDEO ---------- */
 // Developers see the owner's walkthrough (they test the whole app).
