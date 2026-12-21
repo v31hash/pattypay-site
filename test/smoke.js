@@ -262,6 +262,59 @@ const ok = (r, label) => {
     assert.equal((await anon('/api/register/qr', { method: 'POST', body: { selfQty: 1, giftQty: 0 } })).status, 401, 'team only');
     console.log('ok  scan to pay: QR, paid, cancelled');
 
+    // Tap to pay: the card is taken in Stripe's phone app, matched by note or amount
+    const tapPay = async (amountCents, note) => ok(await cashier('/api/register/tap-demo', { method: 'POST', body: { amountCents, note } }), 'tap payment');
+    const poolAt = async () => ok(await cashier('/api/register/state'), 'state').pool.available;
+    const t1 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 1 } }), 'start tap');
+    assert.equal(t1.status, 'waiting');
+    assert.match(t1.receipt, /^R-\d+$/, 'tap sale has its number up front');
+    assert.equal(ok(await cashier('/api/register/state'), 'state').openTap, t1.id, 'comes back after a reload');
+    let rl = ok(await owner('/api/admin/receipts'), 'receipts');
+    assert.equal(rl.receipts.find((r) => r.receipt === t1.receipt).status, 'waiting', 'shows as waiting on receipts');
+    const pool1 = await poolAt();
+    assert.equal((await tapPay(t1.amountCents, `patty ${t1.receipt}`)).result, 'matched');
+    let tv = ok(await cashier(`/api/register/tap/${t1.id}`), 'check');
+    assert.equal(tv.status, 'paid');
+    assert.equal(tv.match, 'note');
+    assert.equal(await poolAt(), pool1 + 1, 'gift went into the pool');
+    // No note: matched by the amount when it's the only one
+    const t2 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
+    assert.equal((await tapPay(t2.amountCents)).result, 'matched');
+    assert.equal(ok(await cashier(`/api/register/tap/${t2.id}`), 'check').match, 'amount');
+    // Two of the same amount and no note: kept for the owner to check
+    const t3 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
+    const t4 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
+    assert.equal((await tapPay(t3.amountCents)).result, 'kept');
+    // A different amount never matches, even with the right note
+    assert.equal((await tapPay(t3.amountCents + 100, t3.receipt)).result, 'kept');
+    let chk = ok(await owner('/api/admin/tap-payments'), 'tap payments');
+    assert.equal(chk.payments.length, 2);
+    assert.equal(chk.canDecide, true);
+    const twoSales = chk.payments.find((p) => p.amountCents === t3.amountCents);
+    assert.equal(twoSales.sales.length, 2, 'both sales offered');
+    const wrongAmount = chk.payments.find((p) => p.amountCents !== t3.amountCents);
+    assert.equal((await owner(`/api/admin/tap-payments/${wrongAmount.id}/link`, { method: 'POST', body: { orderId: t3.id } })).status, 409, 'amounts must match');
+    ok(await owner(`/api/admin/tap-payments/${wrongAmount.id}/ignore`, { method: 'POST' }), 'set aside');
+    ok(await owner(`/api/admin/tap-payments/${twoSales.id}/link`, { method: 'POST', body: { orderId: t3.id } }), 'link');
+    tv = ok(await cashier(`/api/register/tap/${t3.id}`), 'check');
+    assert.equal(tv.status, 'paid');
+    assert.equal(tv.match, 'manual');
+    // Cancelled: keeps its number; a late payment can be linked by hand
+    const gone4 = ok(await cashier(`/api/register/tap/${t4.id}/cancel`, { method: 'POST' }), 'cancel tap');
+    assert.equal(gone4.status, 'cancelled');
+    rl = ok(await owner('/api/admin/receipts'), 'receipts');
+    assert.equal(rl.receipts.find((r) => r.receipt === t4.receipt).status, 'cancelled', 'cancelled keeps its number');
+    assert.equal((await tapPay(t4.amountCents, t4.receipt)).result, 'kept', 'a cancelled sale is never matched by itself');
+    assert.equal(rl.tapToCheck, 0);
+    chk = ok(await owner('/api/admin/tap-payments'), 'tap payments');
+    assert.equal(chk.payments[0].sales[0].id, t4.id, 'the sale its note names comes first');
+    ok(await owner(`/api/admin/tap-payments/${chk.payments[0].id}/link`, { method: 'POST', body: { orderId: t4.id } }), 'link late payment');
+    assert.equal(ok(await owner(`/api/admin/receipts/${t4.receipt}`), 'receipt').status, 'paid');
+    rs = ok(await cashier('/api/register/state'), 'state');
+    assert.ok(rs.activity.some((a) => a.type === 'sale' && a.channel === 'tap'), 'sold by tap in activity');
+    assert.ok(rs.activity.some((a) => a.type === 'tapcancel'), 'tap cancel in activity');
+    console.log('ok  tap to pay: note, amount, to check, link, cancel');
+
     // Paused cashier loses access at once
     const users = ok(await owner('/api/admin/team'), 'team').users;
     const carl = users.find((u) => u.username === 'carl');

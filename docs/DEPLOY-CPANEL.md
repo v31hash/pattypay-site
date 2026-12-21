@@ -132,10 +132,12 @@ printed in the terminal instead of sent.)
    - URL: `https://pattypay.example.com/api/stripe/webhook`
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `checkout.session.expired`,
-     `charge.refunded`, `charge.dispute.created`, `charge.updated`
+     `charge.refunded`, `charge.dispute.created`, `charge.updated`,
+     `payment_intent.succeeded` (tap to pay)
    - Copy the signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
 3. Restart the app. In **Dashboard → Settings**, turn on **online orders**. The register's
-   **scan QR** option shows as soon as the key is in, whether online orders are on or not.
+   **scan QR** and **tap to pay** options show as soon as the key is in, whether online
+   orders are on or not.
 4. Stripe → **Settings → Customer emails** → turn on **Successful payments**, so buyers
    get Stripe's receipt by email (live mode only: Stripe doesn't email test receipts).
 

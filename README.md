@@ -14,6 +14,7 @@ cPanel with a MySQL database: no Docker, no Redis, no websockets.
 | Sarah, online | Picks 1 for her + 2 for the pool, pays $15 on Stripe. Gets pickup code `M4TXQ2`. | +2 |
 | Cashier | Types `M4TXQ2`, hands Sarah her patty. | no change |
 | Ahmed, in person | Pays $10 cash: 1 for him, 1 for the pool. Cashier taps **record cash sale**. | +1 |
+| Sam, in person, tap | Cashier rings up 1 for him and picks **tap to pay**: the register shows `R-1046`. The cashier enters $5.00 in the Stripe Terminal app with the note `R-1046`; Sam taps his card. The register flips to paid when Stripe reports it. | no change |
 | Lina, in person, by card | Cashier rings up 1 for her + 1 for the pool, picks **scan QR**, taps **show QR code**. Lina scans it and pays on her own phone. The register flips to paid; her phone shows "show this to the cashier" with the receipt number. | +1 |
 | Mike, needs one | Opens `/free`, types his email, taps the button, gets code `K7QP` (good for 15 minutes). | 1 held |
 | Cashier | Types `K7QP`, gives Mike a patty. | −1 |
@@ -40,6 +41,20 @@ cashier can cancel it any time; either way Stripe's page is closed so it can't b
 later. While the QR is up, its patties and drinks are kept aside so another sale can't
 take the last one. It uses the same Stripe key and webhook as online orders, and shows
 only when card payments are set up.
+
+**Tap to pay.** The cashier takes the card on their own phone in Stripe's **Stripe Terminal**
+app (Tap to Pay: cards, Apple Pay, Google Pay, Interac). The register starts the sale and
+gives it its receipt number straight away, for the cashier to type in the app's note. When
+Stripe reports the payment (the `payment_intent.succeeded` webhook, and the register also
+asks Stripe every few seconds), it's matched to the sale: first by the receipt number in
+the note with the same amount, then, with no note or a typo, by being the only waiting tap
+sale with exactly that amount from the 15 minutes before. A different amount never
+matches by itself. Anything that doesn't match goes to **tap payments to check** on the
+receipts tab, where the owner or an admin links it to its sale or sets it aside. After 5
+minutes the register asks whether to keep waiting; a cancelled tap sale keeps its receipt
+number and shows as cancelled, so the numbers never skip. Each cashier needs their own
+Stripe login (Stripe's Terminal Operator role takes payments without refunds or dashboard
+access).
 
 **How-to videos.** The account tab (for cashiers: my account) starts with a walkthrough
 video for that person's role: owner (developers see this one too), admin or cashier. They

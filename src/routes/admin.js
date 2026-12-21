@@ -19,6 +19,7 @@ const email = require('../services/email');
 const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
+const tap = require('../services/tap');
 const { paymentMode, saveStripeReceipt } = require('../services/stripe');
 
 const { PERMS, FULL_NAME_SQL } = accounts;
@@ -66,7 +67,7 @@ router.get('/overview', async (req, res) => {
 // payment id or a pickup code.
 router.get('/receipts', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ receipts: await receipts.list(req.query.q), currency: config.currency });
+  res.json({ receipts: await receipts.list(req.query.q), tapToCheck: await tap.openCount(), currency: config.currency });
 });
 
 router.get('/receipts/:no', async (req, res) => {
@@ -76,6 +77,28 @@ router.get('/receipts/:no', async (req, res) => {
   if (!r) throw new HttpError(404, 'No such receipt.');
   res.set('Cache-Control', 'no-store');
   res.json({ ...r, currency: config.currency });
+});
+
+/* ---------- TAP-PAYMENTS-TO-CHECK ---------- */
+// Tap payments that didn't match a sale on their own. Everyone on the
+// dashboard sees them; only the owner and admins link or set them aside.
+const canDecide = (u) => ['owner', 'admin'].includes(u.role);
+
+router.get('/tap-payments', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ payments: await tap.toCheck(), canDecide: canDecide(req.user), currency: config.currency });
+});
+
+router.post('/tap-payments/:id/link', async (req, res) => {
+  if (!canDecide(req.user)) throw new HttpError(403, 'Only the owner or an admin can link tap payments.');
+  const orderId = String(req.body?.orderId || '');
+  res.json({ ok: true, receipt: receipts.receiptNo((await tap.link(String(req.params.id), orderId, req.user.id)).receiptNo) });
+});
+
+router.post('/tap-payments/:id/ignore', async (req, res) => {
+  if (!canDecide(req.user)) throw new HttpError(403, 'Only the owner or an admin can set tap payments aside.');
+  await tap.ignore(String(req.params.id), req.user.id);
+  res.json({ ok: true });
 });
 
 /* ---------- SETTINGS-AND-POOL ---------- */

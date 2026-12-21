@@ -15,7 +15,8 @@ const stock = require('../services/stock');
 const receipts = require('../services/receipts');
 const { canSend } = require('../services/email');
 const { query } = require('../db');
-const { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout } = require('../services/stripe');
+const { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments } = require('../services/stripe');
+const tap = require('../services/tap');
 const qr = require('../lib/qr');
 
 const router = express.Router();
@@ -42,6 +43,10 @@ router.get('/state', async (req, res) => {
       ORDER BY created_at DESC LIMIT 1`,
     [req.user.id],
   );
+  const [openTap] = await query(
+    `SELECT id FROM orders WHERE channel = 'tap' AND status = 'pending' AND recorded_by = ? ORDER BY created_at DESC LIMIT 1`,
+    [req.user.id],
+  );
   res.set('Cache-Control', 'no-store');
   res.json({
     user: { name: req.user.name, role: req.user.role, dashboard: PERMS.dashboard.includes(req.user.role) },
@@ -60,6 +65,8 @@ router.get('/state', async (req, res) => {
     canEmail: canSend(), // receipts and free codes can be emailed
     canScanToPay: Boolean(paymentMode()), // card payments are set up
     openQr: openQr ? openQr.id : null,
+    openTap: openTap ? openTap.id : null,
+    tapPromptMinutes: TAP_PROMPT_MINUTES,
     qrMinutes: QR_MINUTES,
     putBackMinutes: pool.PUT_BACK_MINUTES,
   });
@@ -157,8 +164,16 @@ let sweeping = false;
 function sweepBooth() {
   if (sweeping) return;
   sweeping = true;
-  query(`SELECT id FROM orders WHERE channel = 'booth' AND status = 'pending' AND hold_until <= NOW() LIMIT 5`)
-    .then((rows) => Promise.all(rows.map((r) => boothStatus(r.id).catch((err) => console.warn('scan to pay close failed:', err.message)))))
+  query(`SELECT id, channel FROM orders WHERE channel IN ('booth', 'tap') AND status = 'pending' AND hold_until <= NOW() LIMIT 5`)
+    .then((rows) =>
+      Promise.all(
+        rows.map((r) =>
+          r.channel === 'tap'
+            ? pool.cancelCardSale(r.id, { why: 'timed out' })
+            : boothStatus(r.id).catch((err) => console.warn('scan to pay close failed:', err.message)),
+        ),
+      ),
+    )
     .catch(() => {})
     .finally(() => {
       sweeping = false;
@@ -199,6 +214,85 @@ router.get('/qr/:id/code.svg', async (req, res) => {
 
 router.post('/qr/:id/cancel', async (req, res) => {
   res.json(await boothStatus(req.params.id, { cancelBy: req.user.id }));
+});
+
+/* ---------- TAP-TO-PAY ---------- */
+// The cashier takes the card in Stripe's own phone app, with the receipt
+// number in the note; the sale is matched when Stripe reports the payment
+// (see services/tap.js). After TAP_PROMPT_MINUTES the register asks whether
+// to keep waiting; a sale nobody looks at is cancelled after
+// TAP_HOLD_MINUTES, and a payment that comes later goes on the owner's
+// "tap payments to check" list.
+const TAP_PROMPT_MINUTES = 5;
+const TAP_HOLD_MINUTES = 30;
+
+async function tapOrder(id) {
+  if (!UUID.test(String(id))) throw new HttpError(404, 'No such sale.');
+  const [o] = await query(
+    `SELECT *, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age FROM orders WHERE id = ? AND channel = 'tap'`,
+    [id],
+  );
+  if (!o) throw new HttpError(404, 'No such sale.');
+  return o;
+}
+
+async function tapStatus(id) {
+  const o = await tapOrder(id);
+  // Asks Stripe in the background; the next check shows what it found.
+  if (o.status === 'pending') checkTapPayments(o.created_at).catch((err) => console.warn('stripe check failed:', err.message));
+  const drinks = await stock.orderDrinks(o.id);
+  const view = {
+    id: o.id,
+    receipt: receipts.receiptNo(o.receipt_no),
+    status: o.status === 'pending' ? 'waiting' : o.status === 'paid' ? 'paid' : 'cancelled',
+    ageSeconds: Number(o.age),
+    amountCents: o.amount_cents,
+    selfQty: o.self_qty,
+    giftQty: o.gift_qty,
+    drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })),
+    match: o.tap_match,
+  };
+  if (o.status === 'paid') view.poolAvailable = (await pool.poolNumbers()).available;
+  return view;
+}
+
+router.post('/tap', rateLimit('tap', 30, 60, perUser), async (req, res) => {
+  if (!paymentMode()) throw new HttpError(503, "Card payments aren't set up yet, so tap to pay is off. Take cash for now.");
+  const s = await getSettings();
+  const { selfQty, giftQty, drinks } = await readSale(req.body);
+  const order = await pool.createOrder({
+    channel: 'tap', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, drinks, holdMinutes: TAP_HOLD_MINUTES, numberNow: true,
+  });
+  res.json(await tapStatus(order.id));
+});
+
+router.get('/tap/:id', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await tapStatus(req.params.id));
+});
+
+router.post('/tap/:id/cancel', async (req, res) => {
+  const o = await tapOrder(req.params.id);
+  if (o.status === 'pending') await pool.cancelCardSale(o.id, { actorId: req.user.id, why: 'cancelled' });
+  res.json(await tapStatus(o.id));
+});
+
+// Local testing only (no Stripe): pretend Stripe reported a tap payment.
+router.post('/tap-demo', async (req, res) => {
+  if (!config.allowDemoPayments || paymentMode() !== 'demo') throw new HttpError(404, 'Not found.');
+  const amount = int(req.body?.amountCents, 1, 1000000, 'The amount');
+  const result = await tap.handlePayment({
+    id: `pi_demo_${Date.now()}${Math.floor(Math.random() * 1000)}`,
+    status: 'succeeded',
+    amount,
+    amount_received: amount,
+    currency: config.currency,
+    payment_method_types: [req.body?.interac ? 'interac_present' : 'card_present'],
+    description: req.body?.note ? String(req.body.note).slice(0, 100) : null,
+    metadata: {},
+    created: Math.floor(Date.now() / 1000),
+  });
+  res.json({ result });
 });
 
 /* ---------- FREE-PATTY-FOR-SOMEONE ---------- */

@@ -92,8 +92,10 @@ async function todayStats() {
 
 // drinks: [{ id, qty, priceCents }] from stock.priceDrinks (priced by the server).
 // email: the customer's, for a cash receipt (optional).
-// holdMinutes: scan to pay keeps the patties and drinks aside this long.
-async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, email, drinks = [], holdMinutes = 0 }) {
+// holdMinutes: scan to pay and tap to pay keep the patties and drinks
+// aside this long. numberNow: tap to pay needs the receipt number before
+// the payment, for the cashier to type in Stripe's note.
+async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, email, drinks = [], holdMinutes = 0, numberNow = false }) {
   const id = crypto.randomUUID();
   const drinksCents = drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
   await tx(async (q) => {
@@ -104,6 +106,10 @@ async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, 
     );
     for (const d of drinks) {
       await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents) VALUES (?, ?, ?, ?)', [id, d.id, d.qty, d.priceCents]);
+    }
+    if (numberNow) {
+      await lockPool(q); // receipt numbers are handed out under the pool lock
+      await q('UPDATE orders SET receipt_no = (SELECT n FROM (SELECT COALESCE(MAX(receipt_no), 1000) + 1 AS n FROM orders) x) WHERE id = ?', [id]);
     }
   });
   return (await query('SELECT * FROM orders WHERE id = ?', [id]))[0];
@@ -124,6 +130,9 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
     );
     const [order] = await q('SELECT * FROM orders WHERE id = ?', [orderId]);
     if (!r.affectedRows) return { order, already: true };
+    // A sale rung up at the register is the cashier's, even when Stripe
+    // is what confirms it.
+    if (!actorId && order.channel !== 'online') actorId = order.recorded_by;
     if (!order.receipt_no) {
       const [{ next }] = await q('SELECT COALESCE(MAX(receipt_no), 1000) + 1 AS next FROM orders');
       await q('UPDATE orders SET receipt_no = ? WHERE id = ?', [next, orderId]);
@@ -145,7 +154,7 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
       // Cash and scan to pay buyers get their patty and drinks over the
       // counter (so the patties come off stock now); online buyers get a
       // pickup code.
-      if (order.channel !== 'online') await stock.takePatties(q, order.self_qty, { kind: 'sale', actorId: actorId || order.recorded_by });
+      if (order.channel !== 'online') await stock.takePatties(q, order.self_qty, { kind: 'sale', actorId });
       else pickup = await insertVoucher(q, { kind: 'pickup', qty: order.self_qty, orderId, minutes: pickupDays * 24 * 60 }, PICKUP_CODE_LEN);
     }
     return { order, pickup };
@@ -155,15 +164,19 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
 const markOrderStatus = (orderId, status) =>
   query(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'`, [status, orderId]);
 
-/* ---------- SCAN-TO-PAY ---------- */
-// A scan to pay sale that wasn't paid: the cashier cancelled the QR, or its
-// time ran out. Only called once Stripe's page is closed, so it can't be
-// paid afterwards. Nothing left stock, so there's nothing to put back.
-async function cancelBooth(orderId, { actorId, why }) {
+/* ---------- CARD-SALES-AT-THE-BOOTH ---------- */
+// A scan to pay or tap to pay sale that wasn't paid: the cashier cancelled
+// it, or its time ran out. For scan to pay it's only called once Stripe's
+// page is closed, so it can't be paid afterwards. Nothing left stock, so
+// there's nothing to put back. A cancelled tap sale keeps its receipt
+// number (shown as cancelled), so the numbers never skip.
+async function cancelCardSale(orderId, { actorId, why }) {
   return tx(async (q) => {
-    const r = await q(`UPDATE orders SET status = 'expired', hold_until = NULL WHERE id = ? AND channel = 'booth' AND status = 'pending'`, [orderId]);
-    if (r.affectedRows) await ledger(q, { type: 'qrcancel', orderId, actorId, note: why });
-    return r.affectedRows > 0;
+    const [o] = await q(`SELECT channel FROM orders WHERE id = ? AND channel IN ('booth', 'tap') AND status = 'pending' FOR UPDATE`, [orderId]);
+    if (!o) return false;
+    await q(`UPDATE orders SET status = 'expired', hold_until = NULL WHERE id = ?`, [orderId]);
+    await ledger(q, { type: o.channel === 'tap' ? 'tapcancel' : 'qrcancel', orderId, actorId, note: why });
+    return true;
   });
 }
 
@@ -391,7 +404,8 @@ module.exports = {
   createOrder,
   markOrderPaid,
   markOrderStatus,
-  cancelBooth,
+  cancelCardSale,
+  cancelBooth: cancelCardSale,
   refundOrder,
   claimFree,
   issueFree,

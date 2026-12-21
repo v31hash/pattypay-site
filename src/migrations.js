@@ -251,6 +251,32 @@ const STEPS = [
       `ALTER TABLE orders ADD INDEX orders_hold (channel, status, hold_until)`,
     ],
   },
+  {
+    name: '008_tap_to_pay',
+    sql: [
+      // Tap to pay: the cashier takes the card in Stripe's own phone app,
+      // and Patty Pay matches the payment to the sale (by the receipt
+      // number typed in the note, or by the amount). tap_match says how.
+      `ALTER TABLE orders MODIFY channel ENUM('online','cash','booth','tap') NOT NULL`,
+      `ALTER TABLE orders ADD COLUMN tap_match VARCHAR(10) NULL`,
+      // Tap payments Stripe reported that didn't match a sale on their own,
+      // for the owner or an admin to link or set aside.
+      `CREATE TABLE tap_payments (
+        payment_intent VARCHAR(255) PRIMARY KEY,
+        amount_cents INT NOT NULL,
+        currency CHAR(3) NOT NULL,
+        note VARCHAR(255) NULL,
+        card VARCHAR(60) NULL,
+        paid_at DATETIME NOT NULL,
+        status ENUM('open','linked','ignored') NOT NULL DEFAULT 'open',
+        order_id CHAR(36) NULL,
+        decided_by INT NULL,
+        decided_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX (status, paid_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

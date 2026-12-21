@@ -57,6 +57,15 @@
             <input id="receiptQuery" type="search" maxlength="60" placeholder="find R-1044 or a stripe receipt number">
           </form>
         </div>
+        <!-- TAP-PAYMENTS-TO-CHECK -->
+        <div class="card stack tap-check hidden" id="tapCheck">
+          <div class="row between">
+            <h3>tap payments to check <span class="count-pill" id="tapCount">0</span></h3>
+            <span class="small muted">owner and admin</span>
+          </div>
+          <p class="small muted">payments taken in the stripe terminal app that didn't match a sale on their own: a typo in the note, no note, or the sale was cancelled first. the money is in stripe either way; this puts it on the right receipt.</p>
+          <div id="tapList"></div>
+        </div>
         <div class="card table-wrap">
           <table class="table receipts-table">
             <thead>

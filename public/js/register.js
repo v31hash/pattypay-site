@@ -9,7 +9,8 @@
   let state = null;
   const cashDrinks = new Map(); // drink id -> how many in this sale
   let started = false;
-  let payBy = 'cash'; // 'cash' or 'card' (scan to pay)
+  let payBy = 'cash'; // 'cash', 'card' (scan to pay) or 'tap' (tap to pay)
+  let lastMode = 'qr'; // which card sale the paid / not paid screens are for
 
   // Patties for the customer + for the pool can't go past the patties left.
   let capping = false;
@@ -70,7 +71,8 @@
     }
     $('#receiptEmail').classList.toggle('hidden', !(state && state.canEmail) || payBy !== 'cash');
     $('#cardNote').classList.toggle('hidden', payBy !== 'card');
-    $('#cashGo').textContent = payBy === 'card' ? 'show QR code' : 'record cash sale';
+    $('#tapNote').classList.toggle('hidden', payBy !== 'tap');
+    $('#cashGo').textContent = { card: 'show QR code', tap: 'start tap to pay' }[payBy] || 'record cash sale';
     updateCash();
   }
   for (const b of document.querySelectorAll('.pay-option')) b.addEventListener('click', () => setPayBy(b.dataset.pay));
@@ -139,6 +141,7 @@
     $('#giveForm').classList.toggle('hidden', !s.canEmail);
     $('#qrMinutes').textContent = s.qrMinutes;
     if (s.openQr && !qr.id) resumeQr(s.openQr);
+    if (s.openTap && !tp.id && !qr.id) resumeTap(s.openTap);
     $('#who').textContent = `${s.user.name} · ${s.user.role}`;
     $('#available').textContent = s.pool.available;
     $('#stockLine').textContent =
@@ -195,6 +198,7 @@
 
   $('#cashGo').addEventListener('click', async () => {
     if (payBy === 'card') return startQr();
+    if (payBy === 'tap') return startTap();
     const selfQty = cashSelf.value;
     const giftQty = cashGift.value;
     const drinks = chosen();
@@ -242,7 +246,7 @@
   const qr = { id: null, endsAt: 0, poll: null, tick: null, busy: false };
 
   function showPanel(which) {
-    for (const p of ['saleForm', 'qrPanel', 'qrPaid', 'qrGone']) $(`#${p}`).classList.toggle('hidden', p !== which);
+    for (const p of ['saleForm', 'qrPanel', 'tapPanel', 'qrPaid', 'qrGone']) $(`#${p}`).classList.toggle('hidden', p !== which);
   }
 
   function stopQr() {
@@ -277,9 +281,15 @@
     if (v.id !== qr.id) return;
     if (v.status === 'waiting') return;
     stopQr();
+    lastMode = 'qr';
     if (v.status === 'paid') showQrPaid(v);
-    else showPanel('qrGone');
+    else showGone();
     refresh().catch(() => {});
+  }
+
+  function showGone() {
+    $('#qgWhat').textContent = lastMode === 'tap' ? 'tap sale' : 'sale';
+    showPanel('qrGone');
   }
 
   async function checkQr() {
@@ -321,12 +331,17 @@
 
   function showQrPaid(v) {
     const hand = handOver(v.selfQty, v.drinks);
+    const tap = lastMode === 'tap';
     $('#qpTitle').textContent = `paid ✓ ${money(v.amountCents, state.currency)}`;
     $('#qpNo').textContent = v.receipt;
+    $('#qpVia').textContent = tap ? 'tap' : 'card';
+    $('#qpHint').textContent = tap
+      ? { note: `matched by the note ${v.receipt}.`, amount: 'matched by the amount (no note).', manual: 'linked by hand on the receipts tab.' }[v.match] || ''
+      : 'their phone shows "show this to the cashier" with the same receipt number.';
     $('#qpHand').textContent = hand ? `hand over: ${hand}` : 'nothing to hand over: it was all for the pool.';
     $('#qpPool').textContent = v.giftQty ? `+${v.giftQty} into the pool. there are now ${v.poolAvailable} waiting.` : '';
     showPanel('qrPaid');
-    showLastSale({ title: 'card sale paid', receipt: v.receipt, amountCents: v.amountCents, lines: [saleWhat(v.selfQty, v.giftQty, v.drinks)], card: true });
+    showLastSale({ title: tap ? 'tap sale paid' : 'card sale paid', receipt: v.receipt, amountCents: v.amountCents, lines: [saleWhat(v.selfQty, v.giftQty, v.drinks)], card: true });
     endPutBack();
   }
 
@@ -363,18 +378,144 @@
 
   $('#qrAgain').addEventListener('click', () => {
     qr.id = null;
+    tp.id = null;
     showPanel('saleForm');
-    setPayBy('card');
-    startQr();
+    if (lastMode === 'tap') {
+      setPayBy('tap');
+      startTap();
+    } else {
+      setPayBy('card');
+      startQr();
+    }
   });
 
   for (const b of ['#qrNext', '#qrNew']) {
     $(b).addEventListener('click', () => {
       qr.id = null;
+      tp.id = null;
       resetSale();
       showPanel('saleForm');
     });
   }
+
+  /* ---------- TAP-TO-PAY ---------- */
+  // The cashier takes the card in the Stripe Terminal app on their phone,
+  // with the receipt number in the note. This checks with the server every
+  // 3 seconds and flips to paid once Stripe reports the payment. After a
+  // few minutes it asks whether to keep waiting.
+  const tp = { id: null, startedAt: 0, poll: null, busy: false, quietUntil: 0 };
+
+  function stopTap() {
+    clearInterval(tp.poll);
+    tp.poll = null;
+  }
+
+  function showTap(v) {
+    const amount = money(v.amountCents, state.currency);
+    tp.id = v.id;
+    tp.startedAt = Date.now() - v.ageSeconds * 1000;
+    tp.quietUntil = 0;
+    $('#tapNo').textContent = v.receipt;
+    $('#tapTotal').textContent = amount;
+    $('#tapWhat').textContent = saleWhat(v.selfQty, v.giftQty, v.drinks);
+    $('#tapNoteNo').textContent = v.receipt;
+    $('#tapStepAmount').textContent = amount;
+    $('#tapStepNo').textContent = v.receipt;
+    $('#tapHow').textContent = `this flips to paid by itself once stripe reports a ${amount} payment with the note ${v.receipt}. no note, or a typo? it still matches if it's the only ${amount} tap sale waiting.`;
+    showPanel('tapPanel');
+    slowCheck();
+    stopTap();
+    tp.poll = setInterval(checkTap, 3000);
+  }
+
+  // "No payment seen yet" after the set minutes, and again after each
+  // "keep waiting".
+  function slowCheck() {
+    const due = tp.startedAt + state.tapPromptMinutes * 60000;
+    $('#tapSlow').classList.toggle('hidden', Date.now() < Math.max(due, tp.quietUntil));
+  }
+
+  function applyTap(v) {
+    if (v.id !== tp.id) return;
+    slowCheck();
+    if (v.status === 'waiting') return;
+    stopTap();
+    lastMode = 'tap';
+    tp.id = null;
+    if (v.status === 'paid') showQrPaid(v);
+    else showGone();
+    refresh().catch(() => {});
+  }
+
+  async function checkTap() {
+    if (!tp.id || tp.busy) return;
+    tp.busy = true;
+    try {
+      applyTap(await api(`/api/register/tap/${encodeURIComponent(tp.id)}`));
+    } catch {
+      // a dropped connection: try again on the next check
+    } finally {
+      tp.busy = false;
+    }
+  }
+
+  async function startTap() {
+    $('#cashGo').disabled = true;
+    try {
+      const v = await api('/api/register/tap', {
+        method: 'POST',
+        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })) },
+      });
+      showTap(v);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    updateCash();
+  }
+
+  async function resumeTap(id) {
+    tp.id = id;
+    try {
+      const v = await api(`/api/register/tap/${encodeURIComponent(id)}`);
+      if (v.status === 'waiting') showTap(v);
+      else tp.id = null;
+    } catch {
+      tp.id = null;
+    }
+  }
+
+  async function cancelTap() {
+    stopTap();
+    try {
+      return await api(`/api/register/tap/${encodeURIComponent(tp.id)}/cancel`, { method: 'POST' });
+    } catch (err) {
+      toast(err.message, 'bad');
+      tp.poll = setInterval(checkTap, 3000);
+      return null;
+    }
+  }
+
+  $('#tapCancel').addEventListener('click', async () => {
+    if (!confirm('Cancel this tap sale?\nOnly if the customer did not pay. Its receipt number is kept and shown as cancelled.')) return;
+    const v = await cancelTap();
+    if (v) applyTap(v);
+  });
+
+  // Same order, paid in cash instead (the tap sale is cancelled).
+  $('#tapCash').addEventListener('click', async () => {
+    const v = await cancelTap();
+    if (!v) return;
+    if (v.status === 'paid') return applyTap(v);
+    tp.id = null;
+    showPanel('saleForm');
+    setPayBy('cash');
+    refresh().catch(() => {});
+  });
+
+  $('#tapKeep').addEventListener('click', () => {
+    tp.quietUntil = Date.now() + state.tapPromptMinutes * 60000;
+    slowCheck();
+  });
 
   /* ---------- FREE-PATTY-FOR-SOMEONE ---------- */
   function giveProblemTitle(err) {

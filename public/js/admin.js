@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const { $, el, api, money, toast, poll, dateTime, activityLine } = PP;
+  const { $, el, api, money, toast, poll, time, dateTime, activityLine } = PP;
   let me = null;
   let can = {};
   let formDirty = false;
@@ -88,6 +88,9 @@
   /* ---------- RECEIPTS ---------- */
   let receiptOpen = null; // receipt number shown in full
 
+  const HOW = { cash: 'cash', booth: 'card at booth (QR)', tap: 'tap' };
+  const STATUS_PILL = { refunded: ['ref', 'refunded'], cancelled: ['ref', 'cancelled'], waiting: ['wait', 'waiting'] };
+
   async function loadReceipts() {
     const q = $('#receiptQuery').value.trim();
     const d = await api(`/api/admin/receipts${q ? `?q=${encodeURIComponent(q)}` : ''}`);
@@ -100,9 +103,9 @@
           { class: open ? 'open' : '' },
           el('td', {}, el('span', { class: 'mono rno', text: r.receipt })),
           el('td', { text: dateTime(r.paidAt) }),
-          el('td', { text: r.channel === 'online' ? 'online' : `${r.channel === 'booth' ? 'card at booth' : 'cash'}${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
+          el('td', { text: r.channel === 'online' ? 'online' : `${HOW[r.channel] || r.channel}${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
           el('td', { text: r.what }),
-          el('td', {}, el('b', { text: money(r.amountCents, d.currency) }), r.status === 'refunded' ? el('span', { class: 'pill ref', text: 'refunded' }) : null),
+          el('td', {}, el('b', { text: money(r.amountCents, d.currency) }), STATUS_PILL[r.status] ? el('span', { class: `pill ${STATUS_PILL[r.status][0]}`, text: STATUS_PILL[r.status][1] }) : null),
           el('td', {}, ...giftPills(r)),
           el('td', {}, el('button', { type: 'button', class: 'btn small', text: open ? 'close' : 'view', onclick: () => toggleReceipt(r.no) })),
         ),
@@ -112,6 +115,76 @@
     if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: '7', class: 'muted', text: q ? `no receipt matches "${q}".` : 'no sales yet.' })));
     $('#receipts').replaceChildren(...rows);
     if (receiptOpen && $('#receiptDetail')) showReceipt(receiptOpen).catch((err) => toast(err.message, 'bad'));
+    $('#tapCheck').classList.toggle('hidden', !d.tapToCheck);
+    if (d.tapToCheck) loadTapCheck().catch((err) => toast(err.message, 'bad'));
+  }
+
+  /* ---------- TAP-PAYMENTS-TO-CHECK ---------- */
+  // Tap payments that didn't match a sale on their own. The owner or an
+  // admin links each one to its sale, or sets it aside.
+  async function loadTapCheck() {
+    const d = await api('/api/admin/tap-payments');
+    $('#tapCount').textContent = d.payments.length;
+    $('#tapCheck').classList.toggle('hidden', !d.payments.length);
+    $('#tapList').replaceChildren(...d.payments.map((p) => tapRow(p, d)));
+  }
+
+  function tapRow(p, d) {
+    const sales = p.sales;
+    const pick = sales.length
+      ? el(
+          'select',
+          { class: 'tap-pick', 'aria-label': 'which sale' },
+          ...sales.map((s) => el('option', { value: s.id, text: `R-${s.receiptNo} · ${s.status} · ${time(s.at)}${s.cashier ? ` · ${s.cashier.split(' ')[0]}` : ''}` })),
+        )
+      : null;
+    const why =
+      sales.length > 1
+        ? `${p.note ? '' : 'no note, and '}more than one ${money(p.amountCents, d.currency)} tap sale was around then. ask the cashier which customer it was.`
+        : !p.note
+          ? 'no note.'
+          : '';
+    const act = async (path, body, done) => {
+      try {
+        await api(`/api/admin/tap-payments/${encodeURIComponent(p.id)}/${path}`, { method: 'POST', body });
+        toast(done);
+        loadReceipts().catch(() => {});
+      } catch (err) {
+        toast(err.message, 'bad');
+      }
+    };
+    return el(
+      'div',
+      { class: 'tap-row' },
+      el(
+        'div',
+        {},
+        el('b', { class: 'tap-amount', text: money(p.amountCents, d.currency) }),
+        el('span', { class: 'small muted', text: `${dateTime(p.paidAt)}${p.card ? ` · ${p.card}` : ''} · tap` }),
+        el('span', { class: 'small muted' }, 'note: ', p.note ? el('span', { class: 'mono', text: p.note }) : 'none'),
+      ),
+      el(
+        'div',
+        { class: 'small' },
+        sales.length ? el('span', { text: `${sales.length === 1 ? 'closest sale' : 'sales it could be'}:` }) : el('span', { text: `no ${money(p.amountCents, d.currency)} tap sale near that time. if it wasn't a patty pay sale, set it aside.` }),
+        pick,
+        why ? el('span', { class: 'muted', text: why }) : null,
+      ),
+      d.canDecide
+        ? el(
+            'div',
+            { class: 'stack tap-actions' },
+            pick ? el('button', { type: 'button', class: 'btn small', text: 'link', onclick: () => {
+              const s = sales.find((x) => x.id === pick.value);
+              if (!confirm(`Put this ${money(p.amountCents, d.currency)} payment on R-${s.receiptNo}?\nIt becomes paid: its gifts go into the pool and its patties and drinks come off stock.`)) return;
+              act('link', { orderId: pick.value }, `linked to R-${s.receiptNo}`);
+            } }) : null,
+            el('button', { type: 'button', class: 'btn small ghost', text: 'not a patty pay sale', onclick: () => {
+              if (confirm('Set this payment aside? It stays in Stripe; it just won\'t be on a receipt.')) act('ignore', {}, 'set aside');
+            } }),
+          )
+        : el('span', { class: 'small muted', text: 'the owner or an admin links these.' }),
+    );
   }
 
   function giftPills(r) {
@@ -135,8 +208,13 @@
     const r = await api(`/api/admin/receipts/${no}`);
     const cur = r.currency;
     const meta = [];
-    if (r.channel !== 'cash') {
-      meta.push(el('b', { text: r.channel === 'booth' ? `paid by card at the booth (scan to pay)${r.cashier ? ` · ${r.cashier}` : ''}` : 'paid by card through stripe' }));
+    if (r.status === 'waiting' || r.status === 'cancelled') {
+      meta.push(el('b', { text: `tap to pay${r.cashier ? ` · ${r.cashier}` : ''}` }));
+      meta.push(el('span', { class: r.status === 'cancelled' ? 'bad-text' : '', text: r.status === 'cancelled' ? 'cancelled: not paid. nothing was charged, and nothing left stock.' : 'waiting for the tap payment.' }));
+    } else if (r.channel !== 'cash') {
+      const via = { booth: 'paid by card at the booth (scan to pay)', tap: 'paid by tap (stripe terminal app)' }[r.channel];
+      meta.push(el('b', { text: via ? `${via}${r.cashier ? ` · ${r.cashier}` : ''}` : 'paid by card through stripe' }));
+      if (r.tapMatch) meta.push(el('span', { text: { note: 'matched by the receipt number in the note', amount: 'matched by the amount (no note)', manual: 'linked by hand on the receipts tab' }[r.tapMatch] }));
       meta.push(el('span', {}, 'stripe receipt number: ', r.stripe.receiptNo ? el('span', { class: 'mono', text: r.stripe.receiptNo }) : 'not given by stripe yet'));
       const link = r.stripe.url ? el('a', { href: r.stripe.url, target: '_blank', rel: 'noopener', text: "view stripe's receipt ↗" }) : null;
       meta.push(el('span', {}, link, link && r.email ? ' · ' : '', r.email ? `emailed by stripe to ${r.email}` : ''));

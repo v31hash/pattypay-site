@@ -12,6 +12,7 @@ const { HttpError } = require('../lib/util');
 const { getSettings } = require('../lib/settings');
 const { markOrderPaid, markOrderStatus, refundOrder } = require('./pool');
 const { orderDrinks } = require('./stock');
+const tap = require('./tap');
 
 const stripe = config.stripeSecretKey ? new Stripe(config.stripeSecretKey, { maxNetworkRetries: 2, timeout: 15000 }) : null;
 
@@ -91,6 +92,24 @@ async function checkBoothCheckout(order) {
   if (lastLook.size > 500) lastLook.clear();
   const session = await stripe.checkout.sessions.retrieve(order.stripe_session_id);
   if (session.status === 'complete' && session.payment_status === 'paid') await applyPaidSession(session);
+}
+
+/* ---------- TAP-TO-PAY ---------- */
+// While a tap sale waits, the register asks here (at most every 8 seconds
+// in all): recent payments are read from Stripe and matched, so a slow or
+// missing webhook never leaves the cashier waiting.
+let lastTapLook = 0;
+async function checkTapPayments(since) {
+  if (!stripe) return;
+  const now = Date.now();
+  if (now - lastTapLook < 8000) return;
+  lastTapLook = now;
+  const list = await stripe.paymentIntents.list({
+    created: { gte: Math.floor(new Date(since).getTime() / 1000) - 60 },
+    limit: 20,
+    expand: ['data.latest_charge'],
+  });
+  for (const pi of list.data) if (pi.status === 'succeeded') await tap.handlePayment(pi);
 }
 
 /* ---------- STRIPE-RECEIPT ---------- */
@@ -177,6 +196,17 @@ async function handle(event) {
       await applyPaidSession(obj);
       return;
     }
+    case 'payment_intent.succeeded': {
+      // Tap to pay from Stripe's phone app. The charge is fetched for the
+      // card's brand and last 4 digits, shown if it needs checking.
+      let pi = obj;
+      if (stripe && pi.latest_charge && typeof pi.latest_charge === 'string') {
+        pi = await stripe.paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }).catch(() => obj);
+      }
+      await tap.handlePayment(pi);
+      if (pi.latest_charge && typeof pi.latest_charge === 'object') await saveFromCharge(pi.latest_charge);
+      return;
+    }
     case 'charge.succeeded':
     case 'charge.updated': {
       if (obj.payment_intent) await saveFromCharge(obj);
@@ -206,4 +236,4 @@ async function handle(event) {
   }
 }
 
-module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, webhook, saveStripeReceipt };
+module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments, webhook, saveStripeReceipt };

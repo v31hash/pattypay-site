@@ -67,9 +67,10 @@
             </div>
             <div class="stack hidden" id="payPick">
               <p class="small"><b class="display">how are they paying?</b></p>
-              <div class="pay-options" role="group" aria-label="how are they paying?">
+              <div class="pay-options three" role="group" aria-label="how are they paying?">
                 <button type="button" class="pay-option sel" data-pay="cash" aria-pressed="true"><b>cash</b><span>they hand you cash</span></button>
-                <button type="button" class="pay-option" data-pay="card" aria-pressed="false"><b>scan QR</b><span>card, Apple Pay, Google Pay on their phone</span></button>
+                <button type="button" class="pay-option" data-pay="card" aria-pressed="false"><b>scan QR</b><span>they pay on their own phone</span></button>
+                <button type="button" class="pay-option" data-pay="tap" aria-pressed="false"><b>tap to pay</b><span>they tap their card or phone on yours</span></button>
               </div>
             </div>
             <div class="field receipt-email" id="receiptEmail">
@@ -78,6 +79,7 @@
               <span class="small muted">ask "would you like a receipt by email?" leave it empty if not. a receipt is saved either way.</span>
             </div>
             <p class="small muted hidden" id="cardNote">no email box: stripe asks for their email on their phone and sends the receipt.</p>
+            <p class="small muted hidden" id="tapNote">you take the payment in the stripe terminal app on your phone. patty pay gives you a receipt number to put in the note, so the payment finds this sale.</p>
             <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
             <button class="btn amber" id="cashGo" type="button">record cash sale</button>
           </div>
@@ -101,19 +103,49 @@
             </div>
           </div>
 
+          <!-- TAP-TO-PAY: waiting for the payment from stripe's app -->
+          <div class="stack hidden" id="tapPanel">
+            <div class="row between"><h3>tap to pay</h3><span class="small">sale <span class="mono" id="tapNo"></span></span></div>
+            <div class="tap-layout">
+              <div class="qr-info">
+                <b class="qr-total" id="tapTotal"></b>
+                <span class="small" id="tapWhat"></span>
+                <span class="small muted">put this in the note</span>
+                <span class="tap-note" id="tapNoteNo"></span>
+              </div>
+              <ol class="tap-steps">
+                <li>open the <strong>stripe terminal</strong> app on your phone</li>
+                <li>enter <b id="tapStepAmount"></b></li>
+                <li>in the note, type <b id="tapStepNo"></b></li>
+                <li>the customer taps their card or phone</li>
+              </ol>
+            </div>
+            <span class="qr-wait"><i aria-hidden="true"></i> waiting for stripe to report the payment…</span>
+            <p class="small muted" id="tapHow"></p>
+            <div class="qr-result slow hidden" id="tapSlow">
+              <b class="qr-result-title">no payment seen yet</b>
+              <p class="small">if the customer's tap went through in the stripe terminal app, keep waiting: it matches as soon as stripe reports it. if they didn't pay, cancel the sale.</p>
+              <button class="btn small outline" id="tapKeep" type="button">keep waiting</button>
+            </div>
+            <div class="row">
+              <button class="btn" id="tapCancel" type="button">cancel sale</button>
+              <button class="btn" id="tapCash" type="button">they'll pay cash instead</button>
+            </div>
+          </div>
+
           <div class="stack hidden" id="qrPaid" role="status" aria-live="polite">
             <div class="qr-result good">
-              <div class="row between"><b class="qr-result-title" id="qpTitle">paid ✓</b><span class="small"><span class="mono" id="qpNo"></span> · card</span></div>
+              <div class="row between"><b class="qr-result-title" id="qpTitle">paid ✓</b><span class="small"><span class="mono" id="qpNo"></span> · <span id="qpVia">card</span></span></div>
               <p id="qpHand"></p>
               <p class="small" id="qpPool"></p>
-              <p class="small muted">their phone shows "show this to the cashier" with the same receipt number.</p>
+              <p class="small muted" id="qpHint">their phone shows "show this to the cashier" with the same receipt number.</p>
             </div>
             <button class="btn amber" id="qrNext" type="button">next sale</button>
           </div>
 
           <div class="stack hidden" id="qrGone" role="status" aria-live="polite">
             <div class="qr-result bad">
-              <b class="qr-result-title">not paid · sale cancelled</b>
+              <b class="qr-result-title">not paid · <span id="qgWhat">sale</span> cancelled</b>
               <p class="small">nothing was charged and nothing left stock.</p>
             </div>
             <div class="row">

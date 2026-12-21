@@ -94,12 +94,16 @@ function sendFreeCode(voucher) {
 }
 
 /* ---------- RECEIPTS-TAB ---------- */
+// paid, refunded, or for a tap sale not paid: waiting or cancelled.
+const shownStatus = (o) => (o.status === 'pending' ? 'waiting' : o.status === 'expired' || o.status === 'failed' ? 'cancelled' : o.status);
+
 // How many of an order's gifted patties are given out, held by an open
 // free code, still waiting in the pool, or taken back by a refund.
 function giftCounts(row) {
   const given = Number(row.gifts_given);
   const held = Number(row.gifts_held);
   const rest = Math.max(0, row.gift_qty - given - held);
+  if (row.status !== 'paid' && row.status !== 'refunded') return { given: 0, held: 0, waiting: 0, takenBack: 0 }; // not paid
   return row.status === 'refunded' ? { given, held, waiting: 0, takenBack: rest } : { given, held, waiting: rest, takenBack: 0 };
 }
 
@@ -108,10 +112,12 @@ const GIFT_SQL = `
   (SELECT COUNT(*) FROM vouchers v WHERE v.gift_order_id = o.id AND v.status = 'pending' AND v.expires_at > NOW()) AS gifts_held`;
 
 // The last 50 receipts, or the ones matching a search: R-1044, 1044,
-// Stripe's receipt number, a payment id (pi_...) or a pickup code.
+// Stripe's receipt number, a payment id (pi_...) or a pickup code. Tap to
+// pay sales get their number before they're paid, so those show while
+// waiting and once cancelled too: the numbers never skip.
 async function list(search = '') {
   const q = String(search).trim().slice(0, 60);
-  let where = "o.receipt_no IS NOT NULL AND o.status IN ('paid', 'refunded')";
+  let where = "o.receipt_no IS NOT NULL AND (o.status IN ('paid', 'refunded') OR o.channel = 'tap')";
   const args = [];
   if (q) {
     const n = /^r?[-\s]?(\d{1,9})$/i.exec(q);
@@ -120,7 +126,8 @@ async function list(search = '') {
     args.push(n ? Number(n[1]) : -1, `%${q.replace(/[%_\\]/g, '')}%`, q, q.toUpperCase());
   }
   const rows = await query(
-    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents, o.paid_at,
+    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents,
+            COALESCE(o.paid_at, o.created_at) AS paid_at,
             ${FULL_NAME_SQL('u')} AS cashier, ${GIFT_SQL}
        FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
       WHERE ${where}
@@ -135,7 +142,7 @@ async function list(search = '') {
       paidAt: r.paid_at,
       channel: r.channel,
       cashier: r.cashier || null,
-      status: r.status,
+      status: shownStatus(r),
       what: summary(r, await stock.orderDrinks(r.id)),
       amountCents: r.amount_cents,
       giftQty: r.gift_qty,
@@ -196,9 +203,10 @@ async function detail(no, { refreshStripe } = {}) {
   return {
     receipt: receiptNo(o.receipt_no),
     no: o.receipt_no,
-    status: o.status,
+    status: shownStatus(o),
     channel: o.channel,
-    paidAt: o.paid_at,
+    paidAt: o.paid_at || o.created_at,
+    tapMatch: o.tap_match || null,
     refundedAt: o.refunded_at,
     cashier: o.cashier || null,
     lines: lines(o, drinks, 'the buyer'),

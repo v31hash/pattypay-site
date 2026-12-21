@@ -2515,6 +2515,105 @@ body.ink .problem {
 }
 
 /* ------------------------------------------------------------
+   TAP-TO-PAY
+   The register's tap to pay panel, and the receipts tab's
+   "tap payments to check".
+   ------------------------------------------------------------ */
+.pay-options.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.tap-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.tap-steps {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tap-steps b {
+  font: 700 1.1rem var(--display);
+  color: var(--amber);
+}
+
+.tap-note {
+  font: 700 1.7rem var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--amber);
+}
+
+.qr-result.slow {
+  border: 3px solid var(--amber);
+}
+
+.qr-result.slow .qr-result-title {
+  font-size: 1.25rem;
+  color: var(--amber);
+}
+
+.tap-check {
+  border-color: #b66a00;
+}
+
+.tap-check h3 {
+  margin: 0;
+}
+
+.count-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font: 700 0.75rem var(--body);
+  color: #ffffff;
+  vertical-align: middle;
+  background: #b66a00;
+  border-radius: 99px;
+}
+
+.tap-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 2px solid #eadfcb;
+}
+
+.tap-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tap-amount {
+  font: 700 1.3rem var(--display);
+}
+
+.tap-pick {
+  min-height: 40px;
+  padding: 0 8px;
+  font: 0.9rem var(--body);
+  border: var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+@media (max-width: 760px) {
+  .pay-options.three,
+  .tap-layout,
+  .tap-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------
    PAID-PAGE
    The customer's phone after scan to pay.
    ------------------------------------------------------------ */

@@ -58,12 +58,12 @@ const drinkView = (d) => ({
   left: d.stock > 0 && d.stock <= d.warn_at ? d.stock : null,
 });
 
-// Drinks in a scan to pay sale whose QR is still up are kept aside, so
-// another sale can't take the last one while the customer pays.
+// Drinks in a scan to pay or tap to pay sale that's waiting for the card
+// are kept aside, so another sale can't take the last one meanwhile.
 const HELD_DRINKS_SQL = `(SELECT COALESCE(SUM(od.qty), 0) FROM order_drinks od JOIN orders o ON o.id = od.order_id
-                           WHERE od.drink_id = d.id AND o.channel = 'booth' AND o.status = 'pending' AND o.hold_until > NOW())`;
+                           WHERE od.drink_id = d.id AND o.channel IN ('booth', 'tap') AND o.status = 'pending' AND o.hold_until > NOW())`;
 const HELD_PATTIES_SQL = `(SELECT COALESCE(SUM(self_qty + gift_qty), 0) FROM orders
-                            WHERE channel = 'booth' AND status = 'pending' AND hold_until > NOW())`;
+                            WHERE channel IN ('booth', 'tap') AND status = 'pending' AND hold_until > NOW())`;
 const unheld = (d) => ({ ...d, stock: d.stock - Number(d.held || 0) });
 
 async function drinksForSale() {
