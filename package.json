@@ -1,6 +1,6 @@
 {
   "name": "pattypay-slim",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
   "description": "Pay-it-forward patty booth: buy a patty, gift patties to the pool, claim a free one, redeem at the register. Built for cPanel (Node.js App + MySQL).",
   "main": "app.js",

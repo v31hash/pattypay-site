@@ -175,10 +175,16 @@
       <section class="stack hidden" data-panel="pool">
         <form id="adjustForm" class="card stack">
           <h3>correct the pool</h3>
-          <p class="small">for a miscount, or patties gifted outside the app. use a minus number to take patties out.</p>
-          <div class="field"><label for="aQty">change (patties)</label><input id="aQty" inputmode="numeric" placeholder="e.g. 2 or -1"></div>
+          <p class="small">for a miscount, or patties gifted outside the app.</p>
+          <!-- ADD-OR-TAKE-OUT: phones' number keypads have no minus key -->
+          <div class="pool-way" role="group" aria-label="add or take out">
+            <button type="button" class="pool-way-btn on" data-way="add" aria-pressed="true">+ add to pool</button>
+            <button type="button" class="pool-way-btn" data-way="out" aria-pressed="false">− take out</button>
+          </div>
+          <div class="field"><label for="aQty">how many patties</label><input id="aQty" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="e.g. 2"></div>
           <div class="field"><label for="aNote">reason</label><input id="aNote" maxlength="200" placeholder="e.g. counted 2 extra at close"></div>
-          <button class="btn ink" type="submit">apply</button>
+          <div class="pool-preview hidden" id="aPreview" role="status" aria-live="polite"></div>
+          <button class="btn ink" id="aGo" type="submit" disabled>add to the pool</button>
         </form>
       </section>
 

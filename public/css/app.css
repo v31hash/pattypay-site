@@ -2614,6 +2614,49 @@ body.ink .problem {
 }
 
 /* ------------------------------------------------------------
+   CORRECT-THE-POOL
+   Add or take out, so a phone's number keypad is all you need.
+   ------------------------------------------------------------ */
+.pool-way {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pool-way-btn {
+  min-height: 52px;
+  font: 700 1rem var(--display);
+  color: var(--ink);
+  background: #ffffff;
+  border: var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.pool-way-btn.on {
+  color: var(--cream);
+  background: var(--ink);
+}
+
+.pool-preview {
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  background: #fff6e5;
+  border: 2px solid #b66a00;
+  border-radius: 12px;
+}
+
+.pool-preview.out {
+  background: #fdecea;
+  border-color: #b23a28;
+}
+
+.pool-preview.bad {
+  color: #b23a28;
+}
+
+/* ------------------------------------------------------------
    PAID-PAGE
    The customer's phone after scan to pay.
    ------------------------------------------------------------ */

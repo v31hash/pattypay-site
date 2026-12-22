@@ -6,6 +6,7 @@
 
   const { $, el, api, money, toast, poll, time, dateTime, activityLine } = PP;
   let me = null;
+  let pool = null; // the pool's numbers, for correct the pool
   let can = {};
   let formDirty = false;
   let started = false;
@@ -51,6 +52,8 @@
     can = d.can;
     applyAbilities();
     const cur = d.currency;
+    pool = d.pool;
+    updateAdjust();
     $('#tAvail').textContent = d.pool.available;
     $('#tHeld').textContent = d.pool.held;
     $('#tGifted').textContent = d.today.gifted;
@@ -316,15 +319,62 @@
   });
 
   /* ---------- POOL ---------- */
+  // Add or take out, then a whole number: phones' number keypads have no
+  // minus key. The preview shows the pool before and after, and taking out
+  // more than is free to take (patties held by open free codes stay) is
+  // blocked before the tap.
+  let way = 'add';
+
+  function adjustCount() {
+    const raw = $('#aQty').value.trim();
+    return /^\d+$/.test(raw) ? Number(raw) : 0;
+  }
+
+  function updateAdjust() {
+    if (!pool) return;
+    const n = adjustCount();
+    const canTake = Math.max(0, pool.patties - pool.held);
+    const tooMany = way === 'out' && n > canTake;
+    const preview = $('#aPreview');
+    preview.classList.toggle('hidden', !n);
+    preview.classList.toggle('out', way === 'out');
+    preview.classList.toggle('bad', tooMany);
+    if (n) {
+      preview.textContent = tooMany
+        ? `can't take out ${n}: ${canTake === pool.patties ? `there ${canTake === 1 ? 'is' : 'are'} only ${canTake} in the pool.` : `only ${canTake} can come out. ${pool.held} ${pool.held === 1 ? 'is' : 'are'} held by open free codes.`}`
+        : `pool: ${pool.patties} → ${way === 'add' ? pool.patties + n : pool.patties - n}`;
+    }
+    $('#aGo').disabled = !n || tooMany;
+    $('#aGo').textContent = !n
+      ? way === 'add' ? 'add to the pool' : 'take out of the pool'
+      : way === 'add' ? `add ${n} to the pool` : `take ${n} out of the pool`;
+  }
+
+  for (const b of document.querySelectorAll('.pool-way-btn')) {
+    b.addEventListener('click', () => {
+      way = b.dataset.way;
+      for (const x of document.querySelectorAll('.pool-way-btn')) {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      }
+      updateAdjust();
+    });
+  }
+  $('#aQty').addEventListener('input', updateAdjust);
+
   $('#adjustForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const patties = Number($('#aQty').value);
-    if (!confirm(`${patties > 0 ? 'Add' : 'Remove'} ${Math.abs(patties)} patties ${patties > 0 ? 'to' : 'from'} the pool?`)) return;
+    const n = adjustCount();
+    if (!n) return;
+    const patties = way === 'add' ? n : -n;
+    if (!confirm(way === 'add' ? `Add ${n} ${n === 1 ? 'patty' : 'patties'} to the pool?` : `Take ${n} ${n === 1 ? 'patty' : 'patties'} out of the pool?`)) return;
     try {
       const r = await api('/api/admin/adjust', { method: 'POST', body: { patties, note: $('#aNote').value } });
       toast(`done. the pool now has ${r.patties}.`, 'good');
       $('#aQty').value = '';
       $('#aNote').value = '';
+      pool = { ...pool, patties: r.patties };
+      updateAdjust();
       refresh().catch(() => {});
     } catch (err) {
       toast(err.message, 'bad');
