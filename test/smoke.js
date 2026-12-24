@@ -379,22 +379,28 @@ const ok = (r, label) => {
     const dev = client();
     ok(await dev('/api/auth/login', { method: 'POST', body: { username: 'dev', password: 'developer-pass-1' } }), 'dev login');
     const ov = ok(await dev('/api/admin/overview'), 'dev overview');
-    assert.equal(ov.can.teamManage, false);
+    assert.equal(ov.can.teamManage, true, 'developer has the owner\'s access');
+    assert.equal(ov.can.menuEdit, true);
     assert.equal(ov.can.system, true);
     const devTeam = ok(await dev('/api/admin/team'), 'dev sees team');
     ok(await dev('/api/admin/system'), 'dev sees system');
     ok(await dev('/api/admin/settings', { method: 'PATCH', body: { voucherMinutes: 15 } }), 'dev settings');
-    assert.equal((await dev('/api/admin/users', { method: 'POST', body: person('cashier', 'No', 'Way', 'noway', 'xxxxxxxxxxxx') })).status, 403, 'dev cannot add people');
-    assert.equal((await dev('/api/admin/invites', { method: 'POST', body: { email: 'no@example.com', role: 'cashier' } })).status, 403, 'dev cannot invite');
-    const jordanRow = devTeam.users.find((u) => u.username === 'jordan');
-    assert.equal((await dev(`/api/admin/users/${jordanRow.id}`, { method: 'PATCH', body: { active: false } })).status, 403, 'dev cannot pause');
-    assert.equal((await dev(`/api/admin/users/${jordanRow.id}`, { method: 'PATCH', body: { role: 'admin' } })).status, 403, 'dev cannot change roles');
+    // Same as the owner: add, change role, pause and delete people...
+    const devMade = ok(await dev('/api/admin/users', { method: 'POST', body: person('cashier', 'Dev', 'Made', 'devmade', 'dev-made-pass-1') }), 'dev adds a person');
+    ok(await dev(`/api/admin/users/${devMade.id}`, { method: 'PATCH', body: { role: 'admin' } }), 'dev changes a role');
+    ok(await dev(`/api/admin/users/${devMade.id}`, { method: 'PATCH', body: { active: false } }), 'dev pauses');
+    ok(await dev(`/api/admin/users/${devMade.id}`, { method: 'DELETE' }), 'dev deletes');
+    // ...but not the owner's own account
+    const ownerRow = devTeam.users.find((u) => u.role === 'owner');
+    assert.equal((await dev(`/api/admin/users/${ownerRow.id}`, { method: 'PATCH', body: { active: false } })).status, 403, 'dev cannot pause the owner');
+    assert.equal((await dev(`/api/admin/users/${ownerRow.id}`, { method: 'PATCH', body: { firstName: 'Nope' } })).status, 403, "dev cannot edit the owner");
+    assert.equal((await dev(`/api/admin/users/${ownerRow.id}`, { method: 'DELETE' })).status, 403, 'dev cannot delete the owner');
     assert.equal((await admin('/api/admin/system')).status, 403, 'admin has no system tab');
-    console.log('ok  developer: settings, team view and system, but no staffing');
+    console.log("ok  developer: the owner's access, except the owner's own account");
 
     const devRow0 = () => devTeam.users.find((u) => u.username === 'dev');
     // Password reset link (sent by the developer), used once
-    const link = ok(await dev(`/api/admin/users/${jordanRow.id}/reset-link`, { method: 'POST' }), 'reset link');
+    const link = ok(await dev(`/api/admin/users/${devTeam.users.find((u) => u.username === 'jordan').id}/reset-link`, { method: 'POST' }), 'reset link');
     const rt = new URL(link.link).searchParams.get('t');
     assert.equal(ok(await anon(`/api/auth/reset?t=${rt}`), 'reset info').username, 'jordan');
     ok(await anon('/api/auth/reset', { method: 'POST', body: { token: rt, password: 'jordan-new-pass-1' } }), 'use reset');
@@ -422,7 +428,6 @@ const ok = (r, label) => {
     assert.equal(edited.email, 'sam.newton@example.com');
     assert.equal((await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { email: 'jordan@example.com' } })).status, 409, 'email must stay unique');
     assert.equal((await owner2(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { email: 'not-an-email' } })).status, 400);
-    assert.equal((await dev(`/api/admin/users/${samRow.id}`, { method: 'PATCH', body: { firstName: 'Nope' } })).status, 403, 'developer cannot edit people');
     console.log('ok  owner edits a name and email');
 
     // Delete: owner anyone but themselves; admin cashiers only; developer never
@@ -433,7 +438,6 @@ const ok = (r, label) => {
     let team = ok(await owner2('/api/admin/team'), 'team').users;
     const row = (name) => team.find((u) => u.username === name);
     const clientRow = row('olivia');
-    assert.equal((await dev(`/api/admin/users/${row('delme').id}`, { method: 'DELETE' })).status, 403, 'developer cannot delete');
     assert.equal((await admin(`/api/admin/users/${row('admin2').id}`, { method: 'DELETE' })).status, 403, 'admin cannot delete an admin');
     assert.equal((await admin(`/api/admin/users/${clientRow.id}`, { method: 'DELETE' })).status, 403, 'admin cannot delete an owner');
     assert.equal((await owner2(`/api/admin/users/${clientRow.id}`, { method: 'DELETE' })).status, 403, 'nobody deletes themselves');
@@ -448,17 +452,17 @@ const ok = (r, label) => {
     ok(await owner2(`/api/admin/users/${row('admin2').id}`, { method: 'DELETE' }), 'owner deletes an admin');
     const acts = ok(await owner2('/api/admin/overview'), 'overview').activity;
     assert.ok(acts.some((a) => a.type === 'account' && /deleted cashier delme \(Del Me\)/.test(a.note)), 'delete is logged with the name');
-    console.log('ok  delete: owner anyone, admin cashiers, developer never, history kept');
+    console.log('ok  delete: owner anyone, admin cashiers, history kept');
 
     // Menu & stock: only the owner, or someone the owner gives the privilege
     const M = '/api/admin/menu';
     assert.equal(ok(await admin(M), 'admin sees menu & stock').canEdit, false);
     assert.equal((await admin(`${M}/drinks`, { method: 'POST', body: { brand: 'Nope', flavour: 'X', priceCents: 100 } })).status, 403, 'admin needs the privilege');
-    assert.equal((await dev(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 5 } })).status, 403, 'developer needs the privilege');
+    assert.equal(ok(await dev(M), 'dev sees menu & stock').canEdit, true, 'developer always can edit');
     assert.equal((await owner2('/api/admin/settings', { method: 'PATCH', body: {} })).status, 200);
     assert.equal((await admin('/api/admin/settings', { method: 'PATCH', body: { priceCents: 600 } })).status, 403, 'price needs the privilege');
 
-    const zero = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Coca-Cola', flavour: 'Zero', priceCents: 200, stock: 3, warnAt: 1 } }), 'add drink').id;
+    const zero = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Coca-Cola', flavour: 'Zero', priceCents: 200, stock: 3, warnAt: 1, paidCents: 180 } }), 'add drink').id;
     const spare = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'coca-cola', flavour: 'Cherry', priceCents: 200 } }), 'add drink 2').id;
     assert.equal((await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Coca-Cola', flavour: 'Zero', priceCents: 200 } })).status, 409, 'no duplicates');
     let menu = ok(await owner2(M), 'menu');
@@ -472,16 +476,15 @@ const ok = (r, label) => {
     // Owner gives the admin the privilege; the developer gets it for testing
     const adaRow = ok(await owner2('/api/admin/team'), 'team').users.find((u) => u.username === 'ada');
     const devRow = ok(await owner2('/api/admin/team'), 'team').users.find((u) => u.username === 'dev');
-    assert.equal((await dev(`/api/admin/users/${adaRow.id}`, { method: 'PATCH', body: { canMenu: true } })).status, 403, 'only the owner gives privileges');
     ok(await owner2(`/api/admin/users/${adaRow.id}`, { method: 'PATCH', body: { canMenu: true } }), 'give admin the privilege');
-    ok(await owner2(`/api/admin/users/${devRow.id}`, { method: 'PATCH', body: { canMenu: true } }), 'give developer testing access');
+    assert.equal((await owner2(`/api/admin/users/${devRow.id}`, { method: 'PATCH', body: { canMenu: true } })).status, 400, 'developer has it already');
     assert.equal(ok(await admin('/api/auth/me'), 'me').user.can.menuEdit, true);
-    ok(await admin(`${M}/drinks/${zero}/stock`, { method: 'POST', body: { mode: 'received', qty: 2, note: 'costco' } }), 'admin receives stock');
+    ok(await admin(`${M}/drinks/${zero}/stock`, { method: 'POST', body: { mode: 'received', qty: 2, note: 'costco', paidCents: 140 } }), 'admin receives stock');
     const devMenu = ok(await dev(M), 'dev menu');
-    assert.equal(devMenu.testing, true);
-    ok(await dev(`${M}/drinks/${spare}/stock`, { method: 'POST', body: { mode: 'received', qty: 1 } }), 'developer testing');
+    assert.equal(devMenu.testing, false);
+    ok(await dev(`${M}/drinks/${spare}/stock`, { method: 'POST', body: { mode: 'received', qty: 1, paidCents: 65 } }), 'developer receives stock');
     menu = ok(await owner2(M), 'menu');
-    assert.equal(menu.history.find((h) => h.item === 'Coca-Cola Cherry' && h.kind === 'received').testing, true, "developer's change is marked testing");
+    assert.equal(menu.history.find((h) => h.item === 'Coca-Cola Cherry' && h.kind === 'received').testing, false, "developer's change is not marked testing");
     assert.equal(menu.drinks.find((d) => d.id === zero).stock, 5);
     const cashierRow = ok(await owner2('/api/admin/team'), 'team').users.find((u) => u.username === 'samnew');
     assert.equal((await owner2(`/api/admin/users/${cashierRow.id}`, { method: 'PATCH', body: { canMenu: true } })).status, 400, 'not for cashiers');
@@ -539,6 +542,76 @@ const ok = (r, label) => {
     assert.equal(st0.pattySoldOut, true);
     assert.equal((await anon('/api/order', { method: 'POST', body: { selfQty: 1, giftQty: 0 } })).status, 409, 'no patties when sold out');
     console.log('ok  menu & stock: drinks, stock counts, privilege, sold out');
+
+    // Stock cost: every delivery needs what was paid; average cost each
+    assert.equal((await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50 } })).status, 400, 'a delivery needs what was paid');
+    assert.equal((await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Sprite', flavour: 'Lemon-lime', priceCents: 200, stock: 6 } })).status, 400, 'starting stock needs what was paid');
+    ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50, paidCents: 2500 } }), 'patties at 50 cents');
+    ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50, paidCents: 3500 } }), 'patties at 70 cents');
+    menu = ok(await owner2(M), 'menu');
+    assert.equal(menu.patty.costEach, 60, 'average cost blends');
+    assert.equal(menu.patty.valueCents, 6000);
+    assert.equal(menu.drinks.find((d) => d.id === zero).costEach, 64, 'drink average: 3 at 60, then 2 at 70');
+    ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'count', qty: 99, note: 'dropped one' } }), 'count one short');
+    menu = ok(await owner2(M), 'menu');
+    assert.equal(menu.patty.costEach, 60, 'a count keeps the average');
+    assert.equal(menu.history[0].costCents, -60, 'the missing one is logged as lost');
+    assert.ok(menu.stockCost.today.boughtCents >= 6000 && menu.stockCost.today.lostCents === 60, 'stock cost card');
+    ok(await owner2('/api/admin/users', { method: 'POST', body: person('admin', 'Plain', 'Admin', 'admin3', 'admin-three-pass-1') }), 'add an admin without the privilege');
+    const adminTwo = client();
+    ok(await adminTwo('/api/auth/login', { method: 'POST', body: { username: 'admin3', password: 'admin-three-pass-1' } }), 'admin3 login');
+    const viewOnlyMenu = ok(await adminTwo(M), 'menu without the privilege');
+    assert.equal(viewOnlyMenu.patty.costEach, null, 'no costs without the privilege');
+    assert.equal(viewOnlyMenu.stockCost, undefined);
+    ok(await sam2('/api/register/cash', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'sell a patty');
+
+    // Money: only the owner, the developer and privileged admins
+    assert.equal((await sam2('/api/admin/money')).status, 403, 'cashiers never');
+    assert.equal((await adminTwo('/api/admin/money')).status, 403, 'admins need the privilege');
+    assert.equal((await adminTwo('/api/admin/costs')).status, 403);
+    ok(await dev('/api/admin/money'), 'developer sees money');
+    ok(await admin('/api/admin/money'), 'privileged admin sees money');
+    let m = ok(await owner2('/api/admin/money'), 'money today');
+    assert.equal(m.kind, 'today');
+    assert.equal(m.stock.lostCents, 60);
+    assert.ok(m.stock.outCents >= 60, 'the patty sold counts its cost');
+    assert.equal(m.toCoverCents, m.stock.outCents + m.stock.lostCents + m.otherCents + m.fees.cents);
+    assert.equal(m.profitCents, m.takenInCents - m.stock.outCents);
+    assert.equal(m.sold.buyer.costCents >= 60, true);
+
+    // Events and other costs
+    const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(d);
+    const today = ymd(new Date());
+    const plus = (n) => { const [y, mo, d] = today.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10); };
+    const dim = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();
+    const ev = ok(await owner2('/api/admin/events', { method: 'POST', body: { name: 'Winter Market', firstDay: today, lastDay: plus(2) } }), 'add event').id;
+    assert.equal((await owner2('/api/admin/events', { method: 'POST', body: { name: 'Clash', firstDay: plus(1), lastDay: plus(5) } })).status, 409, "events can't overlap");
+    assert.equal((await owner2('/api/admin/events', { method: 'POST', body: { name: 'Backwards', firstDay: plus(9), lastDay: plus(8) } })).status, 400);
+    ok(await owner2('/api/admin/costs', { method: 'POST', body: { label: 'booth fee', amountCents: 45000, how: 'event', eventId: ev } }), 'event cost');
+    ok(await owner2('/api/admin/costs', { method: 'POST', body: { label: 'staff', amountCents: 12000, how: 'eventday', eventId: ev } }), 'each day of the event');
+    ok(await owner2('/api/admin/costs', { method: 'POST', body: { label: 'booth rent', amountCents: 31000, how: 'month' } }), 'monthly');
+    ok(await owner2('/api/admin/costs', { method: 'POST', body: { label: 'gloves', amountCents: 4000, how: 'once', onDate: today } }), 'once');
+    ok(await owner2('/api/admin/costs', { method: 'POST', body: { label: 'later', amountCents: 999, how: 'once', onDate: plus(3) } }), 'once, another day');
+    assert.equal((await owner2('/api/admin/costs', { method: 'POST', body: { label: 'x', amountCents: 0, how: 'day' } })).status, 400, 'amount needed');
+    assert.equal((await owner2('/api/admin/costs', { method: 'POST', body: { label: 'x', amountCents: 100, how: 'event' } })).status, 400, 'which event');
+    const list = ok(await owner2('/api/admin/costs'), 'costs list');
+    assert.equal(list.costs.length, 5);
+    assert.match(list.costs[0].countedText, /spread over its 3 days \(\$150\.00 a day\)/);
+    m = ok(await owner2('/api/admin/money'), 'money today');
+    assert.equal(m.otherCents, 15000 + 12000 + Math.round(31000 / dim) + 4000, "today's share of each cost");
+    assert.ok(m.switch.some((x) => x.key === `event:${ev}`), 'the event is on the switch');
+    const me2 = ok(await owner2(`/api/admin/money?view=event:${ev}`), 'event view');
+    assert.equal(me2.kind, 'event');
+    assert.equal(me2.dayN, 1);
+    assert.equal(me2.otherCents, m.otherCents);
+    const mm = ok(await owner2('/api/admin/money?view=month'), 'month view');
+    assert.ok(mm.takenInCents >= m.takenInCents);
+    assert.equal(mm.chart.bars.length, Number(today.slice(8)));
+    if (m.breakEven.reached) assert.ok(m.takenInCents >= m.toCoverCents);
+    else assert.equal(m.breakEven.shortCents, m.toCoverCents - m.takenInCents);
+    ok(await owner2(`/api/admin/events/${ev}`, { method: 'DELETE' }), 'remove event');
+    assert.equal(ok(await owner2('/api/admin/costs'), 'costs').costs.length, 3, "an event's costs go with it");
+    console.log('ok  stock cost, profit, break even, events and other costs');
   }
 
   // Stripe webhook (only when the server has Stripe keys)

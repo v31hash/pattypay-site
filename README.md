@@ -94,18 +94,20 @@ person's email is shown masked, like `s***@example.com`).
 | Settings, price, pool corrections | ✓ | ✓ | ✓ | |
 | System tab: Stripe, webhook, email, visitor IP, recent errors | ✓ | ✓ | | |
 | Team tab: list of everyone | ✓ | ✓ | ✓ | |
-| The owner's full team screen (developer: view only, owner buttons locked 🔒) | ✓ | ✓ | | |
+| The owner's full team screen (developer: everything except the owner's own account) | ✓ | ✓ | | |
 | Send password reset links | ✓ | ✓ | | |
 | Sign everyone out (lost tablet) | ✓ | ✓ | | |
-| Delete accounts | ✓ anyone | | cashiers only | |
+| Delete accounts | ✓ anyone | ✓ anyone but the owner | cashiers only | |
 | Menu & stock: see prices, drinks and stock | ✓ | ✓ | ✓ | counts on the register |
-| Menu & stock: change prices, drinks and stock | ✓ | if allowed, for testing | if allowed | |
-| Add people, invites, edit names and emails, change roles, pause or unpause | ✓ | | | |
+| Menu & stock: change prices, drinks and stock | ✓ | ✓ | if allowed | |
+| Profit, break even, stock cost, events and other costs | ✓ | ✓ | with the menu & stock privilege | |
+| Add people, invites, edit names and emails, change roles, pause or unpause | ✓ | ✓ (not the owner's account) | | |
 
 There is one owner: the account made at `/setup`. Nobody can be added, invited or
 promoted as a second owner, the owner can't step down, and nobody can delete their own
-account. The developer role is for whoever looks after the app: support, not
-staffing decisions. The owner can pause it.
+account. The developer has the same access as the owner (since v1.8.0, so setup
+isn't held up), except that only the owner can change, pause or delete the owner's
+own account. The owner can still pause the developer.
 
 **Menu.** Every team page has a **menu** (top right) listing only the pages that
 person can use: register, the dashboard tabs, my account, the customer pages and
@@ -113,9 +115,9 @@ sign out. The server checks every page and action anyway; hiding links is tidine
 
 **Menu & stock** (dashboard tab). The patty price, patty stock, drinks (brand,
 flavour, price, stock, warning level, on sale) and stock history. The owner can
-give an admin or a developer the **menu & stock privilege** in that person's edit
-panel; it stays on until the owner turns it off. A developer's changes are marked
-"testing" in stock history.
+give an admin the **menu & stock privilege** in that person's edit panel; it stays
+on until the owner turns it off. The owner and developer always have it. Older
+changes a developer made before v1.8.0 stay marked "testing" in stock history.
 
 - **Stock goes down by itself.** Patties when handed over (cash sale, free code,
   pickup code). Drinks when paid for (cash sale or online order). A full refund puts
@@ -129,6 +131,28 @@ panel; it stays on until the owner turns it off. A developer's changes are marke
 - **Once a drink has sold**, its brand and flavour are locked and it can't be deleted
   (so past sales keep their name). Untick "on sale" to hide it. Price can always change;
   past sales keep the price they were sold at.
+- **What stock cost** (v1.8.0). Every delivery needs the **total paid** (tax and
+  delivery included), and so does a new drink's starting stock. Each item keeps an
+  **average cost each**: a new delivery blends in with what's left. Everything that
+  goes out (sold, picked up, given free) is counted at that cost, and a stock count
+  that comes up short records the missing ones as **lost**. The owner, developer and
+  anyone with the menu & stock privilege see costs; the **stock cost** card shows
+  today or this month.
+
+**Profit and break even** (today tab, v1.8.0). For the owner, the developer and
+anyone with the menu & stock privilege; cashiers and other admins never see it.
+A switch shows **today**, each **event** (from its first day until 2 weeks after its
+last), or **this month**: taken in, cost of what went out, profit, free patties, a
+break even bar, taken in by hour or day, how they paid and what sold.
+
+- **Costs to cover** = stock that went out + lost + other costs + Stripe card fees.
+- **Other costs** (settings tab): once on a date, every day, week or month (spread
+  over their days from a start date), for an event (spread evenly over its days) or
+  each day of an event. Changing or removing one changes past figures too.
+- **Events** (settings tab): a name and its days; events can't overlap. Removing an
+  event removes its costs.
+- **Card fees** are read from Stripe for each card sale (needs Balance transactions:
+  Read on the key). Cash sales have none.
 
 **Deleting** signs the person out everywhere and they can never sign in again. Their
 row stays, so past sales and activity keep their name; their email and username are
@@ -172,6 +196,7 @@ app.js                 startup file for cPanel
 src/server.js          web server, security headers, pages
 src/migrations.js      database tables (created automatically on start)
 src/services/pool.js   the pool, orders, codes: all the money logic
+src/services/money.js  profit, break even, events and other costs
 src/services/stripe.js Stripe Checkout and webhook
 src/routes/            public, auth, register and admin API
 public/                pages, styles, scripts, fonts

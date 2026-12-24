@@ -112,6 +112,27 @@ function dayEndUtc(tz = config.timezone, now = new Date()) {
   return dayStartUtc(tz, new Date(start.getTime() + 36 * 3600 * 1000));
 }
 
+// A date in the booth's time zone, as 'YYYY-MM-DD'.
+function localYmd(d = new Date(), tz = config.timezone) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
+}
+
+// 'YYYY-MM-DD' plus n days.
+function addDays(ymd, n) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// Days from a to b, counting both ('2026-12-27' to '2026-12-29' is 3).
+function daysBetween(a, b) {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
+}
+
+// UTC start of a booth-time-zone day ('YYYY-MM-DD'), same format as dayStartUtc.
+function startUtcOf(ymd, tz = config.timezone) {
+  return dayStartUtc(tz, new Date(`${ymd}T12:00:00Z`));
+}
+
 // A trimmed, lower-case email, or null when empty and not required.
 // Throws a friendly 400 when it doesn't look like an email.
 function cleanEmail(value, { required = false, label = 'Email' } = {}) {
@@ -134,4 +155,4 @@ function int(value, min, max, label) {
   return n;
 }
 
-module.exports = { HttpError, hmac, randomToken, randomCode, hashPassword, verifyPassword, DUMMY_HASH, clientIp, ipHash, rateLimit, sameOrigin, dayStartUtc, dayEndUtc, cleanEmail, maskEmail, int };
+module.exports = { HttpError, hmac, randomToken, randomCode, hashPassword, verifyPassword, DUMMY_HASH, clientIp, ipHash, rateLimit, sameOrigin, dayStartUtc, dayEndUtc, localYmd, addDays, daysBetween, startUtcOf, cleanEmail, maskEmail, int };

@@ -1,9 +1,9 @@
 // Dashboard API for the "menu & stock" tab: patty price and stock, drinks,
 // and stock history.
 //   Everyone on the dashboard (owner, developer, admin) can see it.
-//   Changing anything needs the owner, or the menu & stock privilege the
-//   owner gives an admin or a developer (a developer's changes are marked
-//   "testing").
+//   Changing anything needs the owner or developer, or the menu & stock
+//   privilege the owner gives an admin. Those same people see what stock
+//   cost; a delivery needs what was paid for it (paidCents).
 const express = require('express');
 const { HttpError } = require('../lib/util');
 const { requireRole } = require('../lib/sessions');
@@ -29,12 +29,12 @@ const drinkId = (req) => {
 };
 
 router.get('/', async (req, res) => {
-  const [overview, s] = await Promise.all([stock.menuOverview(), getSettings()]);
+  const [overview, s] = await Promise.all([stock.menuOverview({ withCost: canEditMenu(req.user) }), getSettings()]);
   res.json({
     ...overview,
     patty: { ...overview.patty, priceCents: s.priceCents },
     canEdit: canEditMenu(req.user),
-    testing: canEditMenu(req.user) && req.user.role === 'developer',
+    testing: false,
   });
 });
 
@@ -49,7 +49,7 @@ router.patch('/patty', canEdit, async (req, res) => {
 
 router.post('/patty/stock', canEdit, async (req, res) => {
   const b = req.body || {};
-  res.json(await stock.changeStock({ mode: b.mode, qty: b.qty, note: b.note, actor: req.user }));
+  res.json(await stock.changeStock({ mode: b.mode, qty: b.qty, note: b.note, paid: b.paidCents, actor: req.user }));
 });
 
 // -- drinks
@@ -64,7 +64,7 @@ router.patch('/drinks/:id', canEdit, async (req, res) => {
 
 router.post('/drinks/:id/stock', canEdit, async (req, res) => {
   const b = req.body || {};
-  res.json(await stock.changeStock({ drinkId: drinkId(req), mode: b.mode, qty: b.qty, note: b.note, actor: req.user }));
+  res.json(await stock.changeStock({ drinkId: drinkId(req), mode: b.mode, qty: b.qty, note: b.note, paid: b.paidCents, actor: req.user }));
 });
 
 router.delete('/drinks/:id', canEdit, async (req, res) => {

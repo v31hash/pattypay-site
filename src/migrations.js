@@ -277,6 +277,48 @@ const STEPS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     ],
   },
+  {
+    name: '009_costs_and_events',
+    sql: [
+      // What stock cost. Each item keeps the average cost of one, from what
+      // was paid on each delivery (tax and delivery included); a new
+      // delivery blends in with what's left. NULL = no cost typed yet.
+      `ALTER TABLE pool ADD COLUMN cost_each DECIMAL(12,4) NULL`,
+      `ALTER TABLE drinks ADD COLUMN cost_each DECIMAL(12,4) NULL`,
+      // The change in stock value of each stock change, in cents: what was
+      // paid for a delivery (+), the cost of what went out or was lost (-).
+      `ALTER TABLE stock_log ADD COLUMN cost DECIMAL(14,4) NULL`,
+      `ALTER TABLE stock_log ADD INDEX (kind, at)`,
+      // Stripe's real fee on each card sale, read from its balance
+      // transaction. fee_tries stops asking after a few misses.
+      `ALTER TABLE orders ADD COLUMN fee_cents INT NULL`,
+      `ALTER TABLE orders ADD COLUMN fee_tries TINYINT NOT NULL DEFAULT 0`,
+      // Markets, festivals, pop-ups: their days are added up together.
+      `CREATE TABLE events (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(60) NOT NULL,
+        first_day DATE NOT NULL,
+        last_day DATE NOT NULL,
+        created_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      // Costs besides stock, for break even. how: once (on_date), day,
+      // week, month (from starts_on, spread over their days), event (spread
+      // evenly over the event's days), eventday (on each of its days).
+      `CREATE TABLE costs (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        label VARCHAR(60) NOT NULL,
+        amount_cents INT NOT NULL,
+        how VARCHAR(10) NOT NULL,
+        on_date DATE NULL,
+        starts_on DATE NULL,
+        event_id INT NULL,
+        created_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX (event_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

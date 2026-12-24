@@ -1905,6 +1905,12 @@ body.ink .menu-note {
     grid-template-columns: 180px minmax(0, 1fr);
   }
 
+  /* received: how many, total paid, note */
+  .qty-grid.with-paid {
+    grid-template-columns: 160px 200px minmax(0, 1fr);
+    align-items: end;
+  }
+
   .drink-grid {
     grid-template-columns: 1.2fr 1.2fr 0.8fr 0.8fr 0.8fr;
   }
@@ -1923,6 +1929,93 @@ body.ink .menu-note {
     grid-column: 1 / -1;
   }
 }
+
+
+/* ------------------------------------------------------------
+   STOCK-COST
+   What stock cost: total paid on deliveries, cost each, and the
+   stock cost card. Shown to the owner, developer and anyone with
+   the menu & stock privilege.
+   ------------------------------------------------------------ */
+.drinks-table.no-cost .cost-col {
+  display: none;
+}
+
+.label-sub {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.money-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 14px;
+  background: #ffffff;
+  border: var(--line);
+  border-radius: 12px;
+}
+
+.money-input > span {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.money-input input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0 10px 10px 0;
+  box-shadow: none;
+}
+
+.money-input input:focus {
+  outline: none;
+}
+
+.money-input:focus-within {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.each-line {
+  font: 700 0.9rem var(--body);
+  color: var(--leaf);
+}
+
+.each-line:empty {
+  display: none;
+}
+
+.money-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.money-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+  font-size: 0.92rem;
+  border-bottom: 2px solid #eadfcb;
+}
+
+.money-list li:last-child {
+  border-bottom: 0;
+}
+
+.money-list li.hl {
+  background: #fff6e5;
+  border-radius: 10px;
+}
+
 
 /* ------------------------------------------------------------
    PRIVILEGES
@@ -2730,4 +2823,206 @@ body.ink .problem {
   background: var(--paper);
   border: 2px solid var(--ink);
   border-radius: 99px;
+}
+
+
+/* ------------------------------------------------------------
+   MONEY
+   The today tab's profit and break even dashboard, and the events
+   and other costs cards on the settings tab.
+   ------------------------------------------------------------ */
+.money-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.money-head h2 {
+  margin: 0;
+  font: 700 1.5rem var(--display);
+}
+
+.money-head .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.kpi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (min-width: 900px) {
+  .kpi {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.kpi > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border: 2px solid #eadfcb;
+  border-radius: 14px;
+}
+
+.kpi b {
+  font: 700 1.5rem var(--display);
+}
+
+.kpi .kpi-good {
+  background: #e7f5ec;
+  border-color: var(--leaf);
+}
+
+.kpi .kpi-good b {
+  color: var(--leaf);
+}
+
+.be-bar {
+  position: relative;
+  height: 26px;
+  background: #f1e6d2;
+  border: 2px solid var(--ink);
+  border-radius: 99px;
+}
+
+.be-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  background: #2fa36b;
+  border-radius: 99px;
+}
+
+.be-fill.short {
+  background: var(--amber);
+}
+
+.be-line {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+.be-text {
+  margin: 0;
+  font: 700 1.15rem var(--display);
+}
+
+.be-text.ok {
+  color: var(--leaf);
+}
+
+.be-text.short {
+  color: #b66a00;
+}
+
+#mBeHow {
+  margin: 0;
+}
+
+.money-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+@media (min-width: 900px) {
+  .money-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+}
+
+.money-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.money-chart .bar {
+  fill: var(--amber);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.money-chart .bar-label {
+  font: 600 17px var(--body);
+  fill: var(--muted);
+}
+
+.money-chart .axis {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.hb {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) 80px;
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0;
+  font-size: 0.9rem;
+}
+
+.hb-track {
+  display: block;
+}
+
+.hb i {
+  display: block;
+  height: 16px;
+  min-width: 2px;
+  background: var(--amber);
+  border-radius: 6px;
+}
+
+.hb b {
+  text-align: right;
+}
+
+.money-table td.profit-cell {
+  font-weight: 700;
+  color: var(--leaf);
+}
+
+.how-often {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.how-often legend {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+#coEvent {
+  min-height: 48px;
+  padding: 0 12px;
+  font: 1rem var(--body);
+  background: #ffffff;
+  border: var(--line);
+  border-radius: 12px;
+}
+
+.how-often .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.how-often .chip {
+  min-height: 42px;
+  padding: 0 14px;
+  font-size: 0.95rem;
 }

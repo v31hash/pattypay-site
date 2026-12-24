@@ -3,10 +3,12 @@
   ------------------------------------------------------------------------ */
 // Dashboard API for the owner, developer and admin.
 //   Everyone here: overview, receipts, settings, pool corrections.
-//   Owner + developer: the full team screen (developer: view only), send
-//     password reset links, sign everyone out, the system tab.
+//   Owner + developer: the full team screen, add people, invites, edit,
+//     change roles, pause, delete (the developer: not the owner's own
+//     account), password reset links, sign everyone out, the system tab.
+//   Owner, developer, and admins with the menu & stock privilege: profit,
+//     break even, events and other costs.
 //   Admin: a team list, and delete cashiers.
-//   Owner only: add people, invites, edit, change roles, pause, delete.
 const os = require('node:os');
 const express = require('express');
 const config = require('../config');
@@ -20,6 +22,7 @@ const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
 const tap = require('../services/tap');
+const money = require('../services/money');
 const { paymentMode, saveStripeReceipt } = require('../services/stripe');
 
 const { PERMS, FULL_NAME_SQL } = accounts;
@@ -35,6 +38,15 @@ const deleteUsers = requireRole(...PERMS.deleteUsers);
 const resetLinks = requireRole(...PERMS.resetLinks);
 const signOutAll = requireRole(...PERMS.signOutAll);
 const system = requireRole(...PERMS.system);
+const moneyOnly = (req, res, next) => {
+  if (!accounts.canEditMenu(req.user)) throw new HttpError(403, 'Only the owner, or someone with the menu & stock privilege, sees the money numbers.');
+  next();
+};
+const idOf = (req) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) throw new HttpError(404, 'Not found.');
+  return id;
+};
 
 const log = (actorId, note) => query("INSERT INTO ledger (type, actor_id, note) VALUES ('account', ?, ?)", [actorId, String(note).slice(0, 250)]);
 
@@ -82,7 +94,7 @@ router.get('/receipts/:no', async (req, res) => {
 /* ---------- TAP-PAYMENTS-TO-CHECK ---------- */
 // Tap payments that didn't match a sale on their own. Everyone on the
 // dashboard sees them; only the owner and admins link or set them aside.
-const canDecide = (u) => ['owner', 'admin'].includes(u.role);
+const canDecide = (u) => ['owner', 'developer', 'admin'].includes(u.role);
 
 router.get('/tap-payments', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -99,6 +111,35 @@ router.post('/tap-payments/:id/ignore', async (req, res) => {
   if (!canDecide(req.user)) throw new HttpError(403, 'Only the owner or an admin can set tap payments aside.');
   await tap.ignore(String(req.params.id), req.user.id);
   res.json({ ok: true });
+});
+
+/* ---------- MONEY ---------- */
+// Profit and break even for today, an event or this month.
+router.get('/money', moneyOnly, async (req, res) => {
+  res.json(await money.summary(String(req.query.view || 'today')));
+});
+
+// Events and other costs (settings tab).
+router.get('/costs', moneyOnly, async (req, res) => {
+  res.json(await money.listCosts());
+});
+router.post('/events', moneyOnly, async (req, res) => {
+  res.json(await money.saveEvent(null, req.body || {}, req.user));
+});
+router.patch('/events/:id', moneyOnly, async (req, res) => {
+  res.json(await money.saveEvent(idOf(req), req.body || {}, req.user));
+});
+router.delete('/events/:id', moneyOnly, async (req, res) => {
+  res.json(await money.deleteEvent(idOf(req), req.user));
+});
+router.post('/costs', moneyOnly, async (req, res) => {
+  res.json(await money.saveCost(null, req.body || {}, req.user));
+});
+router.patch('/costs/:id', moneyOnly, async (req, res) => {
+  res.json(await money.saveCost(idOf(req), req.body || {}, req.user));
+});
+router.delete('/costs/:id', moneyOnly, async (req, res) => {
+  res.json(await money.deleteCost(idOf(req), req.user));
 });
 
 /* ---------- SETTINGS-AND-POOL ---------- */
@@ -197,6 +238,7 @@ router.patch('/users/:id', teamManage, async (req, res) => {
   const [u] = await query('SELECT id, role, username, active FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
   if (!u) throw new HttpError(404, 'No such account.');
   const { role, active, firstName, lastName, email: newEmail, canMenu } = req.body || {};
+  if (accounts.ownerOnly(req.user, u)) throw new HttpError(403, "Only the owner can change the owner's account.");
 
   // Correct a name or add an email (username and password aren't changed here).
   if (firstName !== undefined || lastName !== undefined || newEmail !== undefined) {
@@ -227,10 +269,10 @@ router.patch('/users/:id', teamManage, async (req, res) => {
   if (canMenu !== undefined) {
     if (typeof canMenu !== 'boolean') throw new HttpError(400, 'canMenu must be true or false.');
     const [cur] = await query('SELECT role, can_menu FROM users WHERE id = ?', [id]);
-    if (!accounts.MENU_PRIVILEGE_ROLES.includes(cur.role)) throw new HttpError(400, 'Only admins and developers can be given the menu & stock privilege.');
+    if (!accounts.MENU_PRIVILEGE_ROLES.includes(cur.role)) throw new HttpError(400, 'Only admins can be given the menu & stock privilege (owners and developers always have it).');
     if (Boolean(cur.can_menu) !== canMenu) {
       await query('UPDATE users SET can_menu = ? WHERE id = ?', [canMenu ? 1 : 0, id]);
-      await log(req.user.id, `${canMenu ? 'gave' : 'took away'} the menu & stock privilege ${canMenu ? 'to' : 'from'} ${u.username}${cur.role === 'developer' ? ' (testing)' : ''}`);
+      await log(req.user.id, `${canMenu ? 'gave' : 'took away'} the menu & stock privilege ${canMenu ? 'to' : 'from'} ${u.username}`);
     }
   }
   if (active !== undefined) {

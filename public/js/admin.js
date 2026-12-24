@@ -40,6 +40,8 @@
     if (name === 'account' && account) account.fill(me);
     if (name === 'account') PP.helpVideo($('#helpVideo'));
     if (name === 'stock') PPStock.load(me).catch((err) => toast(err.message, 'bad'));
+    if (name === 'today' && can.money) PPMoney.today(true).catch((err) => toast(err.message, 'bad'));
+    if (name === 'settings' && can.money) PPMoney.settings().catch((err) => toast(err.message, 'bad'));
   }
   // Hide what this role can't use (the server checks again on every call).
   function applyAbilities() {
@@ -86,6 +88,8 @@
 
   async function refresh() {
     render(await api('/api/admin/overview'));
+    // The money numbers refresh every 30 seconds while the today tab is open.
+    if (can.money && !document.querySelector('[data-panel="today"]').classList.contains('hidden')) PPMoney.today().catch(() => {});
   }
 
   /* ---------- RECEIPTS ---------- */
@@ -472,6 +476,8 @@
     $('#users').replaceChildren(
       ...t.users.map((u) => {
         const actions = el('span', { class: 'row' });
+        // Only the owner changes the owner's own account; the developer sees it locked.
+        const ownerRow = u.role === 'owner' && me.role !== 'owner';
         // Inline edit form for name and email, opened by the "edit" button.
         const editForm = el('form', { class: 'edit-form hidden' });
         const delBox = u.canDelete ? deleteBox(u) : null;
@@ -481,7 +487,7 @@
           box.classList.toggle('hidden', !opening);
           return opening;
         };
-        if (can.teamManage && !u.you) {
+        if (can.teamManage && !u.you && !ownerRow) {
           const field = (label, value, type = 'text') => {
             const input = el('input', { type, value: value || '', maxlength: type === 'email' ? 190 : 40, required: true });
             return { input, wrap: el('label', { class: 'field' }, label, input) };
@@ -495,7 +501,7 @@
           );
           // Privileges: admins and developers can be allowed to change menu & stock.
           let privilege = null;
-          if (u.role === 'admin' || u.role === 'developer') {
+          if (u.role === 'admin') {
             privilege = el('input', { type: 'checkbox', class: 'switch-input', checked: u.canMenu, 'aria-describedby': `priv${u.id}` });
             editForm.append(
               el('b', { class: 'panel-title', text: 'privileges' }),
@@ -537,10 +543,10 @@
               if (openOnly(editForm)) f1.input.focus();
             }),
           );
-        } else if (viewOnly && !u.you) {
+        } else if ((viewOnly || ownerRow) && !u.you) {
           actions.append(lockedBtn('edit'));
         }
-        if (can.teamManage && !u.you) {
+        if (can.teamManage && !u.you && !ownerRow) {
           // There is one owner, so "owner" is only offered on an owner's row (to step them down).
           const roles = ROLE_ORDER.filter((r) => r !== 'owner' || u.role === 'owner');
           const sel = el('select', { 'aria-label': `role for ${nameOf(u)}` }, ...roles.map((r) => el('option', { value: r, selected: r === u.role, text: r })));
@@ -558,7 +564,7 @@
             loadTeam();
           });
           actions.append(sel);
-        } else if (viewOnly && !u.you) {
+        } else if ((viewOnly || ownerRow) && !u.you) {
           actions.append(lockedBtn('change role'));
         }
         if (can.resetLinks && u.active && !u.you) {
@@ -574,7 +580,7 @@
             }),
           );
         }
-        if (can.teamManage && !u.you) {
+        if (can.teamManage && !u.you && !ownerRow) {
           actions.append(
             smallBtn(u.active ? 'pause' : 'turn back on', async () => {
               if (u.active && !confirm(`Pause ${nameOf(u)}? They're signed out and can't sign in until you turn them back on.`)) return;
@@ -586,12 +592,12 @@
               loadTeam();
             }),
           );
-        } else if (viewOnly && !u.you) {
+        } else if ((viewOnly || ownerRow) && !u.you) {
           actions.append(lockedBtn('pause'));
         }
         if (delBox) {
           actions.append(el('button', { class: 'btn small danger', type: 'button', text: 'delete', onclick: () => openOnly(delBox) }));
-        } else if (viewOnly && !u.you) {
+        } else if ((viewOnly || ownerRow) && !u.you) {
           actions.append(lockedBtn('delete'));
         }
         const details = [u.email || 'no email yet', `username: ${u.username}`];
@@ -599,10 +605,10 @@
         // Menu & stock privilege, shown on admin and developer rows.
         let privLine = null;
         if (can.teamSeeAll) {
-          if (u.role === 'owner') privLine = el('span', { class: 'priv-line ok', text: 'menu & stock: always, as owner' });
-          else if (u.role === 'admin' || u.role === 'developer') {
+          if (u.role === 'owner' || u.role === 'developer') privLine = el('span', { class: 'priv-line ok', text: `menu & stock: always, as ${u.role}` });
+          else if (u.role === 'admin') {
             privLine = u.canMenu
-              ? el('span', { class: `priv-line ${u.role === 'developer' ? 'test' : 'ok'}`, text: `menu & stock: can edit${u.role === 'developer' ? ' (testing)' : ''}` })
+              ? el('span', { class: 'priv-line ok', text: 'menu & stock: can edit' })
               : el('span', { class: 'priv-line', text: 'menu & stock: view only' });
           }
         }

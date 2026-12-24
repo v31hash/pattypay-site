@@ -10,15 +10,23 @@
 //   drinks:  when they are paid for (cash sale, or an online order)
 // A full refund of an online order puts its drinks back if they were not
 // picked up yet. Stock never goes below 0.
+//
+// Cost: each item keeps cost_each, the average cost of one, from what was
+// paid on each delivery. Everything that goes out (sold, handed over free,
+// lost in a count) is logged at that cost, so stock_log.cost adds up to
+// what stock cost over any stretch of time.
 const { query, tx } = require('../db');
-const { HttpError } = require('../lib/util');
+const { HttpError, dayStartUtc, localYmd, startUtcOf } = require('../lib/util');
 
 const MAX_DRINK_QTY = 10; // of one drink, per order
 const MAX_STOCK = 100000;
 const drinkName = (d) => `${d.brand} ${d.flavour}`;
 
+// The cost of n items at an average cost each (null when no cost yet).
+const costOf = (each, n) => (each === null || each === undefined ? null : Number(each) * n);
+
 function log(q, row) {
-  return q('INSERT INTO stock_log (drink_id, kind, delta, after, note, actor_id, testing) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+  return q('INSERT INTO stock_log (drink_id, kind, delta, after, note, actor_id, testing, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
     row.drinkId || null,
     row.kind,
     row.delta,
@@ -26,11 +34,20 @@ function log(q, row) {
     row.note ? String(row.note).slice(0, 200) : null,
     row.actorId || null,
     row.testing ? 1 : 0,
+    row.cost === null || row.cost === undefined ? null : Math.round(row.cost * 10000) / 10000,
   ]);
 }
 
-// A developer's changes are for testing, and marked so in stock history.
-const isTesting = (actor) => Boolean(actor) && actor.role === 'developer';
+// What was paid for a delivery, in cents (tax and delivery included).
+function paidCents(v, label = 'What you paid') {
+  if (v === undefined || v === null || v === '') throw new HttpError(400, `${label} is needed for every delivery.`);
+  return wholeNumber(v, `${label} (in cents)`, 0, 100000000);
+}
+
+// Changes were once marked "testing" when a developer made them. The
+// developer now has the owner's access, so nothing new is marked; older
+// rows keep their mark.
+const isTesting = () => false;
 
 function wholeNumber(v, label, min, max) {
   const n = Number(v);
@@ -140,46 +157,46 @@ async function orderDrinks(orderId, q = query) {
 // Takes an order's drinks out of stock (inside the payment transaction).
 async function takeDrinks(q, orderId, { actorId, note }) {
   const rows = await q(
-    `SELECT od.drink_id, od.qty, d.stock FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+    `SELECT od.drink_id, od.qty, d.stock, d.cost_each FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
       WHERE od.order_id = ? FOR UPDATE`,
     [orderId],
   );
   for (const r of rows) {
     const after = Math.max(0, r.stock - r.qty);
     await q('UPDATE drinks SET stock = ? WHERE id = ?', [after, r.drink_id]);
-    await log(q, { drinkId: r.drink_id, kind: 'sale', delta: after - r.stock, after, actorId, note });
+    await log(q, { drinkId: r.drink_id, kind: 'sale', delta: after - r.stock, after, actorId, note, cost: costOf(r.cost_each, after - r.stock) });
   }
 }
 
 // Puts a refunded order's drinks back (they were never handed over).
 async function returnDrinks(q, orderId, note) {
   const rows = await q(
-    `SELECT od.drink_id, od.qty, d.stock FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+    `SELECT od.drink_id, od.qty, d.stock, d.cost_each FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
       WHERE od.order_id = ? FOR UPDATE`,
     [orderId],
   );
   for (const r of rows) {
     await q('UPDATE drinks SET stock = ? WHERE id = ?', [r.stock + r.qty, r.drink_id]);
-    await log(q, { drinkId: r.drink_id, kind: 'refund', delta: r.qty, after: r.stock + r.qty, note });
+    await log(q, { drinkId: r.drink_id, kind: 'refund', delta: r.qty, after: r.stock + r.qty, note, cost: costOf(r.cost_each, r.qty) });
   }
 }
 
 // Takes handed-over patties out of stock. The caller has locked the pool row.
 async function takePatties(q, n, { kind, actorId }) {
   if (n <= 0) return;
-  const [p] = await q('SELECT stock FROM pool WHERE id = 1');
+  const [p] = await q('SELECT stock, cost_each FROM pool WHERE id = 1');
   if (p.stock === null) return; // not counted yet
   const after = Math.max(0, p.stock - n);
   await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
-  await log(q, { kind, delta: after - p.stock, after, actorId });
+  await log(q, { kind, delta: after - p.stock, after, actorId, cost: costOf(p.cost_each, after - p.stock) });
 }
 
 // A free patty that didn't go out after all goes back on the shelf.
 async function returnPatties(q, n, { kind, actorId }) {
-  const [p] = await q('SELECT stock FROM pool WHERE id = 1');
+  const [p] = await q('SELECT stock, cost_each FROM pool WHERE id = 1');
   if (p.stock === null || n <= 0) return;
   await q('UPDATE pool SET stock = ? WHERE id = 1', [p.stock + n]);
-  await log(q, { kind, delta: n, after: p.stock + n, actorId });
+  await log(q, { kind, delta: n, after: p.stock + n, actorId, cost: costOf(p.cost_each, n) });
 }
 
 // ---------------------------------------------------------------- dashboard: menu & stock
@@ -192,9 +209,28 @@ const IN_USE_SQL = `(SELECT COUNT(*) FROM order_drinks od JOIN orders o ON o.id 
                       WHERE od.drink_id = d.id
                         AND (o.status IN ('paid', 'refunded') OR (o.status = 'pending' AND o.created_at > NOW() - INTERVAL 1 HOUR)))`;
 
-async function menuOverview() {
+// What stock cost over a stretch of time (UTC 'YYYY-MM-DD HH:MM:SS'):
+// bought (deliveries), the cost of what went out (sold, picked up, given
+// free), and what was lost in stock counts. In cents.
+const OUT_KINDS = ['sale', 'free', 'pickup', 'putback', 'refund'];
+async function stockCostBetween(from, to = null) {
+  const [r] = await query(
+    `SELECT COALESCE(SUM(CASE WHEN kind IN ('received', 'added') AND cost > 0 THEN cost END), 0) AS bought,
+            COUNT(CASE WHEN kind IN ('received', 'added') AND cost > 0 THEN 1 END) AS deliveries,
+            COALESCE(-SUM(CASE WHEN kind IN (${OUT_KINDS.map(() => '?').join(', ')}) THEN cost END), 0) AS out_cost,
+            COALESCE(-SUM(CASE WHEN kind = 'count' AND cost < 0 THEN cost END), 0) AS lost
+       FROM stock_log WHERE at >= ? ${to ? 'AND at < ?' : ''}`,
+    [...OUT_KINDS, from, ...(to ? [to] : [])],
+  );
+  const round = (n) => Math.round(Number(n));
+  return { boughtCents: round(r.bought), deliveries: Number(r.deliveries), outCents: round(r.out_cost), lostCents: round(r.lost) };
+}
+
+// withCost: the owner, developer and anyone with the menu & stock
+// privilege see what stock cost; others don't.
+async function menuOverview({ withCost = false } = {}) {
   const [[p], drinks, history] = await Promise.all([
-    query('SELECT patties, stock, stock_warn FROM pool WHERE id = 1'),
+    query('SELECT patties, stock, stock_warn, cost_each FROM pool WHERE id = 1'),
     query(
       `SELECT d.*,
               COALESCE((SELECT SUM(od.qty) FROM order_drinks od JOIN orders o ON o.id = od.order_id
@@ -204,7 +240,7 @@ async function menuOverview() {
     ),
     // Received stock, stock counts, new drinks, refunds and anything that hit 0.
     query(
-      `SELECT l.at, l.kind, l.delta, l.after, l.note, l.testing, l.drink_id,
+      `SELECT l.at, l.kind, l.delta, l.after, l.note, l.testing, l.drink_id, l.cost,
               d.brand, d.flavour, TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor
          FROM stock_log l
          LEFT JOIN drinks d ON d.id = l.drink_id
@@ -213,8 +249,17 @@ async function menuOverview() {
         ORDER BY l.id DESC LIMIT 30`,
     ),
   ]);
-  return {
-    patty: { stock: p.stock, warn: p.stock_warn, poolWaiting: p.patties, left: await pattiesLeft() },
+  const each = (v) => (withCost && v !== null ? Number(v) : null);
+  const value = (v, n) => (withCost && v !== null && n > 0 ? Math.round(Number(v) * n) : withCost && n <= 0 ? 0 : null);
+  const out = {
+    patty: {
+      stock: p.stock,
+      warn: p.stock_warn,
+      poolWaiting: p.patties,
+      left: await pattiesLeft(),
+      costEach: each(p.cost_each),
+      valueCents: p.stock === null ? null : value(p.cost_each, p.stock),
+    },
     drinks: drinks.map((d) => ({
       ...drinkView(d),
       warnAt: d.warn_at,
@@ -223,6 +268,8 @@ async function menuOverview() {
       // Once a drink is sold (or in an open checkout), its name stays and it
       // can't be deleted.
       locked: Number(d.used) > 0,
+      costEach: each(d.cost_each),
+      valueCents: value(d.cost_each, d.stock),
     })),
     brands: [...new Set(drinks.map((d) => d.brand))],
     history: history.map((h) => ({
@@ -234,32 +281,59 @@ async function menuOverview() {
       testing: Boolean(h.testing),
       item: h.drink_id ? (h.brand ? drinkName(h) : 'a deleted drink') : 'patties',
       actor: h.actor || null,
+      costCents: withCost && h.cost !== null ? Math.round(Number(h.cost)) : null,
     })),
   };
+  if (withCost) {
+    const today = localYmd();
+    const [day, month] = await Promise.all([stockCostBetween(dayStartUtc()), stockCostBetween(startUtcOf(`${today.slice(0, 8)}01`))]);
+    const nowCents = (out.patty.valueCents || 0) + out.drinks.reduce((sum, d) => sum + (d.valueCents || 0), 0);
+    out.stockCost = { nowCents, today: day, month };
+  }
+  return out;
 }
 
 // "update stock" (stock received) or "stock count" (set to what was counted).
-async function changeStock({ drinkId, mode, qty, note, actor }) {
+// A delivery needs what was paid for it (paidCents, tax and delivery
+// included): the average cost each blends the new stock with what's left.
+// A count only fixes the number: the average stays, and what's missing is
+// logged as lost at that cost.
+async function changeStock({ drinkId, mode, qty, note, paid, actor }) {
   if (mode !== 'received' && mode !== 'count') throw new HttpError(400, 'Choose update stock or stock count.');
   const n = wholeNumber(qty, mode === 'received' ? 'The number received' : 'The number counted', mode === 'received' ? 1 : 0, MAX_STOCK);
+  const cents = mode === 'received' ? paidCents(paid) : null;
   const cleanNote = String(note || '').trim().slice(0, 200) || null;
   return tx(async (q) => {
     let cur;
+    let each;
     if (drinkId) {
-      const [d] = await q('SELECT stock FROM drinks WHERE id = ? FOR UPDATE', [drinkId]);
+      const [d] = await q('SELECT stock, cost_each FROM drinks WHERE id = ? FOR UPDATE', [drinkId]);
       if (!d) throw new HttpError(404, 'No such drink.');
       cur = d.stock;
+      each = d.cost_each;
     } else {
-      cur = (await q('SELECT stock FROM pool WHERE id = 1 FOR UPDATE'))[0].stock;
+      const [pr] = await q('SELECT stock, cost_each FROM pool WHERE id = 1 FOR UPDATE');
+      cur = pr.stock;
+      each = pr.cost_each;
     }
     const before = cur === null ? 0 : cur;
     const after = mode === 'received' ? before + n : n;
     if (after > MAX_STOCK) throw new HttpError(400, 'That is more stock than the app can hold.');
     if (mode === 'count' && cur !== null && after === cur) throw new HttpError(400, 'That matches the app. Nothing to change.');
-    if (drinkId) await q('UPDATE drinks SET stock = ? WHERE id = ?', [after, drinkId]);
-    else await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
-    await log(q, { drinkId, kind: mode, delta: after - before, after, note: cleanNote, actorId: actor.id, testing: isTesting(actor) });
-    return { stock: after };
+    let nextEach = each === null ? null : Number(each);
+    let cost;
+    if (mode === 'received') {
+      // Stock on hand with no cost yet (from before costs were kept) doesn't
+      // blend in: the new average is this delivery's.
+      nextEach = nextEach === null || before <= 0 ? cents / n : (nextEach * before + cents) / after;
+      cost = cents;
+    } else {
+      cost = costOf(each, after - before);
+    }
+    const table = drinkId ? 'drinks' : 'pool';
+    await q(`UPDATE ${table} SET stock = ?, cost_each = ? WHERE id = ?`, [after, nextEach === null ? null : Math.round(nextEach * 10000) / 10000, drinkId || 1]);
+    await log(q, { drinkId, kind: mode, delta: after - before, after, note: cleanNote, actorId: actor.id, testing: isTesting(actor), cost });
+    return { stock: after, costEach: nextEach };
   });
 }
 
@@ -269,20 +343,24 @@ async function addDrink(body, actor) {
   const priceCents = wholeNumber(body.priceCents, 'The price in cents', 0, 10000);
   const stock = wholeNumber(body.stock ?? 0, 'The starting stock', 0, MAX_STOCK);
   const warnAt = wholeNumber(body.warnAt ?? 6, 'The warning level', 0, 10000);
+  // Starting stock is a delivery too, so it needs what was paid for it.
+  const cents = stock > 0 ? paidCents(body.paidCents, 'What you paid for the starting stock') : null;
+  const each = stock > 0 ? Math.round((cents / stock) * 10000) / 10000 : null;
   return tx(async (q) => {
     // Same brand typed with different capitals counts as one brand.
     const [same] = await q('SELECT brand FROM drinks WHERE LOWER(brand) = LOWER(?) LIMIT 1', [brand]);
-    const r = await q('INSERT INTO drinks (brand, flavour, price_cents, stock, warn_at) VALUES (?, ?, ?, ?, ?)', [
+    const r = await q('INSERT INTO drinks (brand, flavour, price_cents, stock, warn_at, cost_each) VALUES (?, ?, ?, ?, ?, ?)', [
       same ? same.brand : brand,
       flavour,
       priceCents,
       stock,
       warnAt,
+      each,
     ]).catch((err) => {
       if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, `${brand} ${flavour} is already on the menu.`);
       throw err;
     });
-    await log(q, { drinkId: r.insertId, kind: 'added', delta: stock, after: stock, actorId: actor.id, testing: isTesting(actor) });
+    await log(q, { drinkId: r.insertId, kind: 'added', delta: stock, after: stock, actorId: actor.id, testing: isTesting(actor), cost: cents });
     return { id: r.insertId };
   });
 }
@@ -377,6 +455,8 @@ module.exports = {
   takePatties,
   returnPatties,
   menuOverview,
+  stockCostBetween,
+  OUT_KINDS,
   changeStock,
   addDrink,
   updateDrink,

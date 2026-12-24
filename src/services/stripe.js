@@ -4,7 +4,8 @@
 // Stripe Checkout: card details are typed on Stripe's own page and never
 // reach this server. A restricted key needs "Checkout Sessions: write",
 // plus "PaymentIntents: read" and "Charges: read" so Stripe's receipt
-// number can be saved on our receipt.
+// number can be saved on our receipt, and "Balance transactions: read"
+// for the real card fee on each sale.
 const Stripe = require('stripe');
 const config = require('../config');
 const { query } = require('../db');
@@ -134,6 +135,50 @@ function saveFromCharge(charge, orderId) {
   );
 }
 
+/* ---------- CARD-FEES ---------- */
+// Stripe's real fee on each card sale, from the charge's balance
+// transaction. Needs "Balance transactions: Read" on a restricted key.
+// Runs in the background when the money numbers are opened (at most every
+// 20 seconds), for recent card sales that don't have their fee yet. Gives
+// up on a sale after 5 tries (Stripe can take a moment to settle a fee).
+const fees = { last: 0, problem: null, running: null };
+async function fillFees() {
+  if (!stripe) return;
+  if (fees.running) return fees.running;
+  if (Date.now() - fees.last < 20000) return;
+  fees.last = Date.now();
+  fees.running = (async () => {
+    const rows = await query(
+      `SELECT id, stripe_payment_intent FROM orders
+        WHERE status IN ('paid', 'refunded') AND stripe_payment_intent IS NOT NULL AND fee_cents IS NULL
+          AND fee_tries < 5 AND paid_at > UTC_TIMESTAMP() - INTERVAL 45 DAY
+        ORDER BY paid_at DESC LIMIT 25`,
+    );
+    for (const o of rows) {
+      try {
+        const pi = await stripe.paymentIntents.retrieve(o.stripe_payment_intent, { expand: ['latest_charge.balance_transaction'] });
+        const bt = pi.latest_charge && pi.latest_charge.balance_transaction;
+        if (bt && typeof bt === 'object') {
+          await query('UPDATE orders SET fee_cents = ? WHERE id = ?', [bt.fee, o.id]);
+          fees.problem = null;
+        } else {
+          await query('UPDATE orders SET fee_tries = fee_tries + 1 WHERE id = ?', [o.id]);
+        }
+      } catch (err) {
+        if (err.type === 'StripePermissionError' || err.statusCode === 403) {
+          fees.problem = 'permission';
+          return;
+        }
+        await query('UPDATE orders SET fee_tries = fee_tries + 1 WHERE id = ?', [o.id]);
+      }
+    }
+  })().finally(() => {
+    fees.running = null;
+  });
+  return fees.running;
+}
+const feeProblem = () => fees.problem;
+
 /* ---------- WEBHOOK ---------- */
 const orderById = async (id) => (id ? (await query('SELECT * FROM orders WHERE id = ?', [id]))[0] : null);
 const orderByPi = async (pi) => (pi ? (await query('SELECT * FROM orders WHERE stripe_payment_intent = ?', [pi]))[0] : null);
@@ -236,4 +281,4 @@ async function handle(event) {
   }
 }
 
-module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments, webhook, saveStripeReceipt };
+module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments, webhook, saveStripeReceipt, fillFees, feeProblem };

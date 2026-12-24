@@ -18,9 +18,11 @@ const PERMS = {
   register: ['owner', 'developer', 'admin', 'cashier'],
   dashboard: ['owner', 'developer', 'admin'],
   teamView: ['owner', 'developer', 'admin'], // the team tab
-  teamSeeAll: ['owner', 'developer'], // the owner's full team screen (developer: view only)
-  teamManage: ['owner'],
-  deleteUsers: ['owner', 'admin'], // admins: cashiers only
+  teamSeeAll: ['owner', 'developer'], // the owner's full team screen
+  // The developer has the same access as the owner (Dec 2026, for the first
+  // event), except changing the owner's own account (see ownerOnly).
+  teamManage: ['owner', 'developer'],
+  deleteUsers: ['owner', 'developer', 'admin'], // admins: cashiers only
   resetLinks: ['owner', 'developer'],
   signOutAll: ['owner', 'developer'],
   system: ['owner', 'developer'],
@@ -29,15 +31,21 @@ const PERMS = {
 // Changing drinks, prices and stock: always the owner; an admin or a
 // developer only when the owner has given them the menu & stock privilege
 // (for a developer that's for testing, and their changes are marked so).
-const MENU_PRIVILEGE_ROLES = ['admin', 'developer'];
-const canEditMenu = (u) => Boolean(u) && (u.role === 'owner' || (MENU_PRIVILEGE_ROLES.includes(u.role) && Boolean(u.canMenu)));
+const MENU_PRIVILEGE_ROLES = ['admin'];
+const canEditMenu = (u) => Boolean(u) && (u.role === 'owner' || u.role === 'developer' || (MENU_PRIVILEGE_ROLES.includes(u.role) && Boolean(u.canMenu)));
+
+// Profit, break even, stock cost, events and other costs: the same people
+// who can change menu & stock (abilities().money).
+
+// Only the owner changes the owner's own account (name, role, pause, delete).
+const ownerOnly = (actor, target) => target.role === 'owner' && actor.role !== 'owner';
 
 // What someone may do, sent to the browser so it shows the right buttons.
 // Takes a signed-in user (or just a role). The server checks again on
 // every call.
 const abilities = (user) => {
   const u = typeof user === 'string' ? { role: user } : user || {};
-  return { ...Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(u.role)])), menuEdit: canEditMenu(u) };
+  return { ...Object.fromEntries(Object.entries(PERMS).map(([k, roles]) => [k, roles.includes(u.role)])), menuEdit: canEditMenu(u), money: canEditMenu(u) };
 };
 
 // Who may delete whom. Nobody deletes themselves; only an owner deletes
@@ -45,6 +53,7 @@ const abilities = (user) => {
 function deleteRule(actor, target) {
   if (!PERMS.deleteUsers.includes(actor.role)) return 'Only the owner or an admin can delete accounts.';
   if (actor.id === target.id) return "You can't delete your own account.";
+  if (ownerOnly(actor, target)) return "Only the owner can delete the owner's account.";
   if (actor.role === 'admin' && target.role !== 'cashier') return 'Admins can delete cashiers only.';
   return null;
 }
@@ -279,6 +288,7 @@ module.exports = {
   assertNoOwnerYet,
   MENU_PRIVILEGE_ROLES,
   deleteRule,
+  ownerOnly,
   INVITE_DAYS,
   RESET_HOURS,
   cleanEmail,

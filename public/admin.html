@@ -33,6 +33,87 @@
 
       <!-- TODAY -->
       <section class="stack" data-panel="today">
+        <!-- MONEY: profit and break even (owner, developer, menu & stock privilege) -->
+        <div class="money stack hidden" id="money" data-can="money">
+          <div class="money-head">
+            <h2 id="mTitle">today</h2>
+            <div class="seg" id="mSwitch" role="group" aria-label="show"></div>
+          </div>
+
+          <section class="card">
+            <div class="kpi">
+              <div>
+                <span class="small muted">taken in</span>
+                <b id="mTaken">$0.00</b>
+                <span class="small muted" id="mTakenSub"></span>
+              </div>
+              <div>
+                <span class="small muted">cost of what went out</span>
+                <b id="mCost">$0.00</b>
+                <span class="small muted">patties and drinks, paid or free</span>
+              </div>
+              <div class="kpi-good">
+                <span class="small muted">profit</span>
+                <b id="mProfit">$0.00</b>
+                <span class="small muted" id="mMargin"></span>
+              </div>
+              <div>
+                <span class="small muted">free patties</span>
+                <b id="mFree">0</b>
+                <span class="small muted" id="mFreeSub"></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="card stack">
+            <div class="row between">
+              <h3>break even</h3>
+              <span class="small muted" id="mBasis"></span>
+            </div>
+            <div class="be-bar" aria-hidden="true">
+              <div class="be-fill" id="mFill"></div>
+              <div class="be-line" id="mLine"></div>
+            </div>
+            <div class="row between small">
+              <span>taken in <b id="mBeTaken">$0.00</b></span>
+              <span>costs to cover <b id="mBeCover">$0.00</b></span>
+            </div>
+            <p class="be-text" id="mBeText" role="status"></p>
+            <p class="small muted" id="mBeHow"></p>
+          </section>
+
+          <div class="money-grid">
+            <section class="card stack">
+              <h3 id="mChartTitle">taken in by hour</h3>
+              <div class="money-chart" id="mChart"></div>
+              <p class="small muted" id="mChartNote"></p>
+            </section>
+            <section class="card stack">
+              <h3>how they paid</h3>
+              <div id="mPaid"></div>
+            </section>
+          </div>
+
+          <div class="money-grid">
+            <section class="card stack">
+              <h3>what sold</h3>
+              <div class="table-wrap">
+                <table class="table money-table">
+                  <thead>
+                    <tr><th>item</th><th>sold</th><th>taken in</th><th>cost</th><th>profit</th></tr>
+                  </thead>
+                  <tbody id="mSold"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="card stack">
+              <h3>other costs</h3>
+              <p class="small muted">set in settings, for break even only.</p>
+              <ul class="money-list" id="mOther"></ul>
+            </section>
+          </div>
+        </div>
+
         <div class="stats">
           <div class="stat amber"><b id="tAvail">0</b><span>free patties waiting</span></div>
           <div class="stat"><b id="tGifted">0</b><span>gifted today</span></div>
@@ -93,6 +174,14 @@
                 <b class="stock-mid" id="pPool">0</b>
                 <span class="small muted block">waiting in the pool</span>
               </div>
+              <div class="cost-only hidden">
+                <b class="stock-mid" id="pCostEach">–</b>
+                <span class="small muted block">average cost each</span>
+              </div>
+              <div class="cost-only hidden">
+                <b class="stock-mid" id="pValue">–</b>
+                <span class="small muted block" id="pValueLabel">what the stock cost</span>
+              </div>
             </div>
             <p class="small muted">every patty handed over, paid or free, comes off this count. left to sell is the stock less the patties already owed to the pool and to online pickups.</p>
             <div class="row" id="pStockActions"></div>
@@ -131,6 +220,11 @@
               <div class="field"><label for="aPrice">price (dollars)</label><input id="aPrice" inputmode="decimal" placeholder="2.00"></div>
               <div class="field"><label for="aStock">starting stock</label><input id="aStock" inputmode="numeric" placeholder="0"></div>
               <div class="field"><label for="aWarn">warn me at</label><input id="aWarn" inputmode="numeric" placeholder="6"></div>
+              <div class="field">
+                <label for="aPaid">total paid for the starting stock <span class="label-sub">tax &amp; delivery incl.</span></label>
+                <span class="money-input"><span aria-hidden="true">$</span><input id="aPaid" inputmode="decimal" placeholder="0.00"></span>
+                <span class="small muted" id="aPaidNote">needed when there's starting stock.</span>
+              </div>
             </div>
             <div class="row">
               <button class="btn small ink" type="submit" id="aSave">add drink</button>
@@ -140,12 +234,24 @@
           <div class="table-wrap">
             <table class="table drinks-table">
               <thead>
-                <tr><th>brand</th><th>flavour</th><th>price</th><th>stock</th><th>on sale</th><th></th></tr>
+                <tr><th>brand</th><th>flavour</th><th>price</th><th class="cost-col">cost each</th><th>stock</th><th class="cost-col">stock cost</th><th>on sale</th><th></th></tr>
               </thead>
               <tbody id="drinkRows"></tbody>
             </table>
           </div>
           <p class="small muted">once a drink has sold, its brand and flavour are locked and it can't be deleted, so past sales and reports stay right. price and warning level can always change.</p>
+        </div>
+
+        <div class="card stack hidden" id="stockCostCard">
+          <div class="row between">
+            <h3>stock cost</h3>
+            <div class="seg" role="group" aria-label="show">
+              <button type="button" data-when="today" class="on" aria-pressed="true">today</button>
+              <button type="button" data-when="month" aria-pressed="false">this month</button>
+            </div>
+          </div>
+          <ul class="money-list" id="stockCostRows"></ul>
+          <p class="small muted">each item's cost is the average of what you've paid for the stock on hand: a new delivery blends in with what's left. patties given free from the pool count their cost when they go out, like any other.</p>
         </div>
 
         <div class="card stack">
@@ -169,6 +275,87 @@
           <label class="switch">online orders on<input type="checkbox" id="sOnline"></label>
           <button class="btn ink" type="submit">save settings</button>
         </form>
+
+        <!-- EVENTS (owner, developer, menu & stock privilege) -->
+        <section class="card stack hidden" id="eventsCard" data-can="money">
+          <div class="row between">
+            <h3>events</h3>
+            <button class="btn small amber" type="button" id="evAdd">+ add an event</button>
+          </div>
+          <p class="small muted">a market, a festival, a pop-up. sales and costs on its days are added up for it, and the today tab gets a switch for it, so you can see whether that event broke even. a finished event stays on the switch for 2 weeks.</p>
+          <form id="evForm" class="stock-panel stack hidden" autocomplete="off">
+            <b class="panel-title" id="evFormTitle">add an event</b>
+            <div class="settings-grid">
+              <div class="field"><label for="evName">name</label><input id="evName" maxlength="60" placeholder="e.g. Winter Market"></div>
+              <div class="field"><label for="evFirst">first day</label><input id="evFirst" type="date"></div>
+              <div class="field"><label for="evLast">last day</label><input id="evLast" type="date"></div>
+            </div>
+            <p class="small muted">events can't overlap. once it's saved, add its costs below with "for an event".</p>
+            <div class="row">
+              <button class="btn small ink" type="submit">save event</button>
+              <button class="btn small" type="button" id="evCancel">cancel</button>
+              <button class="btn small danger push-right hidden" type="button" id="evRemove">remove event</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>event</th><th>days</th><th>its own costs</th><th></th></tr>
+              </thead>
+              <tbody id="evRows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- OTHER-COSTS (owner, developer, menu & stock privilege) -->
+        <section class="card stack hidden" id="costsCard" data-can="money">
+          <div class="row between">
+            <h3>other costs</h3>
+            <button class="btn small amber" type="button" id="coAdd">+ add a cost</button>
+          </div>
+          <p class="small muted">anything you pay besides stock: rent, wages, fees, supplies. break even on the today tab counts these. stock cost is counted for you from what you paid on each delivery.</p>
+          <form id="coForm" class="stock-panel stack hidden" autocomplete="off">
+            <b class="panel-title" id="coFormTitle">add a cost</b>
+            <div class="settings-grid">
+              <div class="field"><label for="coLabel">what it's for</label><input id="coLabel" maxlength="60" placeholder="e.g. propane"></div>
+              <div class="field">
+                <label for="coAmount">amount (dollars)</label>
+                <span class="money-input"><span aria-hidden="true">$</span><input id="coAmount" inputmode="decimal" placeholder="0.00" maxlength="10"></span>
+              </div>
+            </div>
+            <fieldset class="how-often">
+              <legend>how often</legend>
+              <div class="chips" id="coHow">
+                <button type="button" class="chip" data-how="once" aria-pressed="false">once, on a date</button>
+                <button type="button" class="chip" data-how="day" aria-pressed="false">every day</button>
+                <button type="button" class="chip" data-how="week" aria-pressed="false">every week</button>
+                <button type="button" class="chip" data-how="month" aria-pressed="false">every month</button>
+                <button type="button" class="chip" data-how="event" aria-pressed="false">for an event</button>
+                <button type="button" class="chip" data-how="eventday" aria-pressed="false">each day of an event</button>
+              </div>
+            </fieldset>
+            <div class="settings-grid">
+              <div class="field hidden" id="coDateField"><label for="coDate">date</label><input id="coDate" type="date"></div>
+              <div class="field hidden" id="coStartField"><label for="coStart">starting</label><input id="coStart" type="date"></div>
+              <div class="field hidden" id="coEventField"><label for="coEvent">which event</label><select id="coEvent"></select></div>
+            </div>
+            <p class="small muted">"every month" and "every week" are spread over their days, so today's break even counts a day's share. "for an event" is spread evenly over the event's days; "each day of an event" counts its amount on each of its days.</p>
+            <div class="row">
+              <button class="btn small ink" type="submit">save cost</button>
+              <button class="btn small" type="button" id="coCancel">cancel</button>
+              <button class="btn small danger push-right hidden" type="button" id="coRemove">remove cost</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>cost</th><th>amount</th><th>how it's counted</th><th></th></tr>
+              </thead>
+              <tbody id="coRows"></tbody>
+            </table>
+          </div>
+          <p class="small muted">changing or removing a cost changes past break even figures too, so the totals always match the list.</p>
+        </section>
       </section>
 
       <!-- POOL -->
@@ -215,7 +402,7 @@
               </label>
               <label class="choice">
                 <input type="radio" name="role" value="developer">
-                <span><b>developer</b><span>admin, plus system checks, password help and sign-everyone-out. can't add or pause people</span></span>
+                <span><b>developer</b><span>the same as the owner, except changing the owner's own account</span></span>
               </label>
             </div>
           </fieldset>
@@ -325,6 +512,7 @@
   <script src="/js/common.js?v=dev"></script>
   <script src="/js/help.js?v=dev"></script>
   <script src="/js/stock.js?v=dev"></script>
+  <script src="/js/money.js?v=dev"></script>
   <script src="/js/admin.js?v=dev"></script>
 </body>
 </html>

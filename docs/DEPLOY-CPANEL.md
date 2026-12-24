@@ -124,8 +124,10 @@ printed in the terminal instead of sent.)
 ## 8. Connect Stripe
 
 1. Stripe → **Developers → API keys** → create a **restricted key** with
-   **Checkout Sessions: Write**, **PaymentIntents: Read** and **Charges: Read** (the
-   last two let the app save Stripe's receipt number). Add it as `STRIPE_SECRET_KEY`.
+   **Checkout Sessions: Write**, **PaymentIntents: Read**, **Charges: Read** (these
+   two let the app save Stripe's receipt number) and **Balance transactions: Read**
+   (the real card fee on each sale, for break even on the today tab). Add it as
+   `STRIPE_SECRET_KEY`. A standard secret key already has all of these.
    The same key runs **scan to pay** on the register (Write also lets the register close
    a QR's payment page when it's cancelled or runs out).
 2. Stripe → **Developers → Webhooks** → **Add endpoint**:

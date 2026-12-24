@@ -1,6 +1,8 @@
 // The dashboard's "menu & stock" tab: patty price and stock, drinks, and
 // stock history. Everyone on the dashboard can see it; changing anything
-// needs the owner, or the menu & stock privilege. The server checks again.
+// needs the owner or developer, or the menu & stock privilege. Those same
+// people see what stock cost, and type what they paid on every delivery.
+// The server checks again.
 (function () {
   const { $, el, api, money, toast, dateTime } = PP;
   let data = null;
@@ -8,6 +10,7 @@
   // Only one panel open at a time: { key: 'patty' | drink id, kind: 'stock' | 'edit' } or null.
   let open = null;
   let adding = false;
+  let costWhen = 'today'; // the stock cost card: 'today' or 'month'
 
   const cents = (text) => {
     const n = Math.round(parseFloat(String(text).replace(/[^0-9.]/g, '')) * 100);
@@ -15,6 +18,9 @@
   };
   const dollars = (c) => (c / 100).toFixed(2);
   const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+  const each = (c) => (c === null || c === undefined ? 'no cost yet' : money(c));
+  // A dollars box, with a $ in front.
+  const moneyInput = (id) => el('span', { class: 'money-input' }, el('span', { 'aria-hidden': 'true', text: '$' }), el('input', { id, inputmode: 'decimal', placeholder: '0.00', maxlength: 10 }));
   const btn = (text, onclick, cls = 'btn small') => el('button', { class: cls, type: 'button', text, onclick });
   const lockedBtn = (text) => el('button', { class: 'btn small locked', type: 'button', disabled: true, title: 'needs the menu & stock privilege', text: `🔒 ${text}` });
   const isOpen = (key, kind) => open && open.key === key && open.kind === kind;
@@ -31,24 +37,34 @@
     if (data.testing) {
       cls = 'notice warn-box';
       text = 'testing access: the owner turned this on for testing. what you change is real, and it is marked testing in stock history.';
-    } else if (data.canEdit && me.role !== 'owner') {
+    } else if (data.canEdit && me.role === 'admin') {
       cls = 'notice ok-box';
       text = 'menu & stock privilege: the owner lets you add drinks, change prices and update stock.';
     } else if (!data.canEdit) {
       cls = 'notice info';
-      text = me.role === 'developer'
-        ? 'view only: the owner can turn on testing access for you in the team tab.'
-        : 'view only: you can see prices and stock. ask the owner for the menu & stock privilege to make changes.';
+      text = 'view only: you can see prices and stock. ask the owner for the menu & stock privilege to make changes.';
     }
     b.className = `${cls}${text ? '' : ' hidden'}`;
     b.textContent = text;
   }
 
   // ---------------------------------------------------------------- the "update stock" panel
-  // Two modes: stock received (adds to the count) and stock count (sets it).
-  function stockPanel({ title, current, unit, url }) {
+  // Two modes: stock received (adds to the count, and needs what was paid)
+  // and stock count (sets it; the average cost stays, what's missing is lost).
+  function stockPanel({ title, current, unit, url, costEach = null, priceCents = null }) {
     let mode = 'received';
     const qty = el('input', { inputmode: 'numeric', placeholder: '0', maxlength: 6 });
+    const pid = `p${Math.random().toString(36).slice(2, 8)}`;
+    const paidBox = moneyInput(pid);
+    const paid = paidBox.querySelector('input');
+    const paidField = el(
+      'div',
+      { class: 'field' },
+      el('label', { for: pid }, 'total paid ', el('span', { class: 'label-sub', text: 'tax & delivery incl.' })),
+      paidBox,
+    );
+    const eachLine = el('span', { class: 'each-line' });
+    const qtyGrid = el('div', { class: 'qty-grid' });
     const note = el('input', { maxlength: 200 });
     const label = el('label', {});
     const preview = el('p', { class: 'small muted' });
@@ -67,11 +83,22 @@
       segSet.setAttribute('aria-pressed', String(mode === 'count'));
       label.textContent = mode === 'received' ? `${unit} received` : `${unit} counted`;
       note.placeholder = mode === 'received' ? 'e.g. Costco run' : 'e.g. 1 dented, thrown out';
+      paidField.classList.toggle('hidden', mode !== 'received');
+      qtyGrid.classList.toggle('with-paid', mode === 'received');
+      const p = paid.value.trim() === '' ? null : cents(paid.value);
+      const paidOk = p !== null && !Number.isNaN(p);
+      eachLine.textContent = mode === 'received' && n && paidOk ? `${money(p / n)} each${priceCents !== null ? ` · sells for ${money(priceCents)}` : ''}` : '';
       let text;
       let off;
       if (mode === 'received') {
         text = n ? `${cur} in stock now → ${cur + n} after receiving ${n}.` : `${known ? cur : 'not counted yet, so 0'} in stock now. type how many you received.`;
-        off = !n;
+        if (n && paidOk) {
+          const next = costEach === null || cur <= 0 ? p / n : (costEach * cur + p) / (cur + n);
+          text += costEach === null || cur <= 0 ? ` the average cost each is ${money(next)}.` : ` the average cost goes from ${money(costEach)} to ${money(next)} each.`;
+        } else if (n) {
+          text += ' type what you paid: it\'s needed on every delivery.';
+        }
+        off = !n || !paidOk;
       } else if (n === null) {
         text = known ? `the app says ${cur}. type how many you counted.` : 'not counted yet. type how many you counted to start tracking.';
         off = true;
@@ -80,6 +107,10 @@
         off = true;
       } else {
         text = known ? `the app says ${cur}. you counted ${n}, so the count changes by ${signed(n - cur)}.` : `the count starts at ${n}.`;
+        if (known && costEach !== null) {
+          text += ` no cost to type: a count only fixes the number, and the average cost each stays ${money(costEach)}`;
+          text += n < cur ? ` (the ${cur - n} missing ${cur - n === 1 ? 'is' : 'are'} recorded as ${money(costEach * (cur - n))} lost).` : '.';
+        }
         off = false;
       }
       preview.textContent = text;
@@ -96,17 +127,20 @@
       update();
     });
     qty.addEventListener('input', update);
+    paid.addEventListener('input', update);
 
     const id = `q${Math.random().toString(36).slice(2, 8)}`;
     qty.id = id;
     note.id = `${id}n`;
     label.setAttribute('for', id);
+    qtyGrid.append(el('div', { class: 'field' }, label, qty), paidField, el('div', { class: 'field' }, el('label', { for: `${id}n`, text: 'note (optional)' }), note));
     const form = el(
       'form',
       { class: 'stock-panel stack' },
       el('b', { class: 'panel-title', text: `update stock · ${title}` }),
       el('div', { class: 'seg', role: 'group', 'aria-label': 'how to update' }, segAdd, segSet),
-      el('div', { class: 'qty-grid' }, el('div', { class: 'field' }, label, qty), el('div', { class: 'field' }, el('label', { for: `${id}n`, text: 'note (optional)' }), note)),
+      qtyGrid,
+      eachLine,
       preview,
       el('div', { class: 'row' }, save, btn('cancel', () => toggle(open.key, open.kind))),
     );
@@ -115,7 +149,9 @@
       if (save.disabled) return;
       save.disabled = true;
       try {
-        const r = await api(url, { method: 'POST', body: { mode, qty: Number(qty.value), note: note.value } });
+        const body = { mode, qty: Number(qty.value), note: note.value };
+        if (mode === 'received') body.paidCents = cents(paid.value);
+        const r = await api(url, { method: 'POST', body });
         toast(`saved. ${title} now ${r.stock}.`, 'good');
         open = null;
         await load(me);
@@ -222,6 +258,12 @@
     $('#pStockLabel').textContent = counted ? 'in stock at the booth' : 'not counted yet: do a stock count to start tracking';
     $('#pPool').textContent = p.poolWaiting;
     $('#pLeft').textContent = counted ? `${p.left} left to sell` : '';
+    for (const n of document.querySelectorAll('.cost-only')) n.classList.toggle('hidden', !data.canEdit);
+    if (data.canEdit) {
+      $('#pCostEach').textContent = p.costEach === null ? '–' : money(p.costEach);
+      $('#pValue').textContent = p.valueCents === null ? '–' : money(p.valueCents);
+      $('#pValueLabel').textContent = counted ? `what the ${p.stock} in stock cost` : 'what the stock cost';
+    }
     if (document.activeElement !== $('#pPrice')) $('#pPrice').value = dollars(p.priceCents);
     if (document.activeElement !== $('#pWarn')) $('#pWarn').value = p.warn;
     $('#pPrice').readOnly = !data.canEdit;
@@ -231,7 +273,9 @@
     $('#pStockActions').replaceChildren(
       data.canEdit ? el('button', { class: 'btn small', type: 'button', text: 'update stock', disabled: opened, onclick: () => toggle('patty', 'stock') }) : lockedBtn('update stock'),
     );
-    $('#pStockPanel').replaceChildren(opened ? stockPanel({ title: 'patties', current: p.stock, unit: 'patties', url: '/api/admin/menu/patty/stock' }) : '');
+    $('#pStockPanel').replaceChildren(
+      opened ? stockPanel({ title: 'patties', current: p.stock, unit: 'patties', url: '/api/admin/menu/patty/stock', costEach: p.costEach, priceCents: p.priceCents }) : '',
+    );
   }
 
   function renderDrinks() {
@@ -244,7 +288,9 @@
     $('#brandList').replaceChildren(...data.brands.map((b) => el('option', { value: b })));
 
     const rows = [];
-    if (!data.drinks.length) rows.push(el('tr', {}, el('td', { colspan: 6, class: 'muted', text: 'no drinks yet. add one to start selling drinks.' })));
+    const cols = data.canEdit ? 8 : 6;
+    $('#drinkRows').closest('table').classList.toggle('no-cost', !data.canEdit);
+    if (!data.drinks.length) rows.push(el('tr', {}, el('td', { colspan: cols, class: 'muted', text: 'no drinks yet. add one to start selling drinks.' })));
     for (const d of data.drinks) {
       const onSale = el('input', { type: 'checkbox', checked: d.onSale, disabled: !data.canEdit, 'aria-label': `${d.brand} ${d.flavour} on sale` });
       onSale.addEventListener('change', async () => {
@@ -272,14 +318,18 @@
           el('td', {}, el('b', { text: d.brand })),
           el('td', { text: d.flavour }),
           el('td', { text: money(d.priceCents) }),
+          el('td', { class: `cost-col${d.costEach === null ? ' muted' : ''}`, text: each(d.costEach) }),
           el('td', {}, el('span', { class: 'stock-count', text: String(d.stock) }), ' ', tag(d)),
+          el('td', { class: 'cost-col', text: d.valueCents === null ? '–' : money(d.valueCents) }),
           el('td', {}, el('label', { class: 'check' }, onSale, ' on sale')),
           el('td', { class: 'actions' }, el('span', { class: 'row' }, ...actions)),
         ),
       );
       if (stockOpen || editOpen) {
-        const panel = stockOpen ? stockPanel({ title: `${d.brand} ${d.flavour}`, current: d.stock, unit: 'drinks', url: `/api/admin/menu/drinks/${d.id}/stock` }) : editPanel(d);
-        rows.push(el('tr', { class: 'panel-row' }, el('td', { colspan: 6 }, panel)));
+        const panel = stockOpen
+          ? stockPanel({ title: `${d.brand} ${d.flavour}`, current: d.stock, unit: 'cans', url: `/api/admin/menu/drinks/${d.id}/stock`, costEach: d.costEach, priceCents: d.priceCents })
+          : editPanel(d);
+        rows.push(el('tr', { class: 'panel-row' }, el('td', { colspan: cols }, panel)));
       }
     }
     $('#drinkRows').replaceChildren(...rows);
@@ -292,6 +342,8 @@
         ? data.history.map((h) => {
             const amount = h.kind === 'count' ? `stock count ${h.after - h.delta} → ${h.after} ${h.item}` : `${signed(h.delta)} ${h.item}`;
             const parts = h.kind === 'count' ? [] : [what[h.kind] || h.kind];
+            if (h.costCents !== null && (h.kind === 'received' || h.kind === 'added') && h.costCents > 0) parts.push(`${money(h.costCents)} (${money(h.costCents / h.delta)} each)`);
+            if (h.costCents !== null && h.kind === 'count' && h.costCents < 0) parts.push(`${money(-h.costCents)} lost`);
             if (h.after === 0 && h.kind !== 'count') parts.push('now sold out');
             if (h.note) parts.push(`"${h.note}"`);
             return el(
@@ -305,10 +357,40 @@
     );
   }
 
+  // The stock cost card: what's in stock cost now, and today's or this
+  // month's deliveries, cost of what went out, and losses.
+  function renderStockCost() {
+    const card = $('#stockCostCard');
+    card.classList.toggle('hidden', !data.stockCost);
+    if (!data.stockCost) return;
+    const s = data.stockCost;
+    const w = s[costWhen];
+    const when = costWhen === 'today' ? 'today' : 'this month';
+    for (const b of card.querySelectorAll('[data-when]')) {
+      b.classList.toggle('on', b.dataset.when === costWhen);
+      b.setAttribute('aria-pressed', String(b.dataset.when === costWhen));
+    }
+    const line = (label, sub, value, cls = '') =>
+      el('li', { class: cls }, el('span', {}, el('b', { text: label }), sub ? el('span', { class: 'small muted block', text: sub }) : ''), el('b', { text: value }));
+    $('#stockCostRows').replaceChildren(
+      line('in stock now cost', 'patties and drinks', money(s.nowCents), 'hl'),
+      line(`bought ${when}`, `${w.deliveries} ${w.deliveries === 1 ? 'delivery' : 'deliveries'}`, money(w.boughtCents)),
+      line(`cost of what went out ${when}`, 'sold, picked up and free', money(w.outCents)),
+      line(`lost ${when}`, 'from stock counts', money(w.lostCents)),
+    );
+  }
+  for (const b of document.querySelectorAll('#stockCostCard [data-when]')) {
+    b.addEventListener('click', () => {
+      costWhen = b.dataset.when;
+      renderStockCost();
+    });
+  }
+
   function render() {
     banner();
     renderPatty();
     renderDrinks();
+    renderStockCost();
     renderHistory();
   }
 
@@ -329,7 +411,7 @@
   // ---------------------------------------------------------------- add a drink
   function setAdding(on) {
     adding = on;
-    if (!on) for (const id of ['#aBrand', '#aFlav', '#aPrice', '#aStock', '#aWarn']) $(id).value = '';
+    if (!on) for (const id of ['#aBrand', '#aFlav', '#aPrice', '#aStock', '#aWarn', '#aPaid']) $(id).value = '';
     render();
     if (on) $('#aBrand').focus();
   }
@@ -338,6 +420,9 @@
     e.preventDefault();
     const priceCents = cents($('#aPrice').value);
     if (Number.isNaN(priceCents)) return toast('enter a price like 2.00', 'bad');
+    const startStock = Number($('#aStock').value || 0);
+    const paidCents = $('#aPaid').value.trim() === '' ? undefined : cents($('#aPaid').value);
+    if (startStock > 0 && (paidCents === undefined || Number.isNaN(paidCents))) return toast('type what you paid for the starting stock (tax & delivery incl.)', 'bad');
     try {
       await api('/api/admin/menu/drinks', {
         method: 'POST',
@@ -345,8 +430,9 @@
           brand: $('#aBrand').value,
           flavour: $('#aFlav').value,
           priceCents,
-          stock: Number($('#aStock').value || 0),
+          stock: startStock,
           warnAt: $('#aWarn').value === '' ? 6 : Number($('#aWarn').value),
+          paidCents: startStock > 0 ? paidCents : undefined,
         },
       });
       toast('drink added.', 'good');
