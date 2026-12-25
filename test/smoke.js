@@ -546,6 +546,8 @@ const ok = (r, label) => {
     // Stock cost: every delivery needs what was paid; average cost each
     assert.equal((await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50 } })).status, 400, 'a delivery needs what was paid');
     assert.equal((await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Sprite', flavour: 'Lemon-lime', priceCents: 200, stock: 6 } })).status, 400, 'starting stock needs what was paid');
+    assert.equal((await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 600, paidCents: 130 } })).status, 400, 'the price of one typed as the total is refused');
+    assert.equal((await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Oasis', flavour: 'Water', priceCents: 150, stock: 96, paidCents: 33 } })).status, 400, 'same for a new drink');
     ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50, paidCents: 2500 } }), 'patties at 50 cents');
     ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 50, paidCents: 3500 } }), 'patties at 70 cents');
     menu = ok(await owner2(M), 'menu');

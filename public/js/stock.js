@@ -18,7 +18,9 @@
   };
   const dollars = (c) => (c / 100).toFixed(2);
   const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
-  const each = (c) => (c === null || c === undefined ? 'no cost yet' : money(c));
+  // A cost each, in cents: under a cent shows more digits ($0.0022), never $0.00.
+  const costMoney = (c) => (c > 0 && c < 1 ? `$${(c / 100).toFixed(4)}` : money(c));
+  const each = (c) => (c === null || c === undefined ? 'no cost yet' : costMoney(c));
   // A dollars box, with a $ in front.
   const moneyInput = (id) => el('span', { class: 'money-input' }, el('span', { 'aria-hidden': 'true', text: '$' }), el('input', { id, inputmode: 'decimal', placeholder: '0.00', maxlength: 10 }));
   const btn = (text, onclick, cls = 'btn small') => el('button', { class: cls, type: 'button', text, onclick });
@@ -64,6 +66,9 @@
       paidBox,
     );
     const eachLine = el('span', { class: 'each-line' });
+    // A total that makes no sense: under a cent each (blocked), free, or
+    // dearer than it sells for (warned).
+    const check = el('div', { class: 'cost-check hidden', role: 'status' });
     const qtyGrid = el('div', { class: 'qty-grid' });
     const note = el('input', { maxlength: 200 });
     const label = el('label', {});
@@ -87,18 +92,43 @@
       qtyGrid.classList.toggle('with-paid', mode === 'received');
       const p = paid.value.trim() === '' ? null : cents(paid.value);
       const paidOk = p !== null && !Number.isNaN(p);
-      eachLine.textContent = mode === 'received' && n && paidOk ? `${money(p / n)} each${priceCents !== null ? ` · sells for ${money(priceCents)}` : ''}` : '';
+      const per = n && paidOk ? p / n : null;
+      const slip = mode === 'received' && per !== null && p > 0 && per < 1;
+      const free = mode === 'received' && per !== null && p === 0;
+      const dear = mode === 'received' && per !== null && priceCents !== null && per > priceCents;
+      eachLine.textContent = mode === 'received' && per !== null ? `${costMoney(per)} each${free ? ' · free' : priceCents !== null ? ` · sells for ${money(priceCents)}` : ''}` : '';
+      eachLine.classList.toggle('bad', slip || dear);
+      paidBox.classList.toggle('bad', slip);
+      check.className = `cost-check${slip ? ' block' : free || dear ? ' caution' : ' hidden'}`;
+      if (slip) {
+        check.replaceChildren(
+          el('b', { text: 'that\'s less than a cent each' }),
+          el('span', { text: `"total paid" is the whole bill for all ${n}, tax and delivery included. if one costs ${money(p)}, the total is ${money(p * n)} (${n} × ${money(p)}).` }),
+          el('span', { class: 'small', text: 'to save, fix the total. if these were free, type 0.' }),
+        );
+      } else if (free) {
+        check.replaceChildren(
+          el('b', { text: 'a free delivery?' }),
+          el('span', { text: `$0.00 means these ${n} cost nothing (donated). they'll count $0.00 when they go out, so the average cost each drops with them.` }),
+        );
+      } else if (dear) {
+        check.replaceChildren(
+          el('b', { text: `each costs more than it sells for` }),
+          el('span', { text: `${costMoney(per)} each, and they sell for ${money(priceCents)}. if that's right, save: you'll see it as a loss on the today tab. if not, check the total.` }),
+        );
+      }
+      save.textContent = free ? 'save free delivery' : dear ? 'save anyway' : 'save';
       let text;
       let off;
       if (mode === 'received') {
         text = n ? `${cur} in stock now → ${cur + n} after receiving ${n}.` : `${known ? cur : 'not counted yet, so 0'} in stock now. type how many you received.`;
         if (n && paidOk) {
           const next = costEach === null || cur <= 0 ? p / n : (costEach * cur + p) / (cur + n);
-          text += costEach === null || cur <= 0 ? ` the average cost each is ${money(next)}.` : ` the average cost goes from ${money(costEach)} to ${money(next)} each.`;
+          if (!slip) text += costEach === null || cur <= 0 ? ` the average cost each is ${costMoney(next)}.` : ` the average cost goes from ${costMoney(costEach)} to ${costMoney(next)} each.`;
         } else if (n) {
           text += ' type what you paid: it\'s needed on every delivery.';
         }
-        off = !n || !paidOk;
+        off = !n || !paidOk || slip;
       } else if (n === null) {
         text = known ? `the app says ${cur}. type how many you counted.` : 'not counted yet. type how many you counted to start tracking.';
         off = true;
@@ -108,7 +138,7 @@
       } else {
         text = known ? `the app says ${cur}. you counted ${n}, so the count changes by ${signed(n - cur)}.` : `the count starts at ${n}.`;
         if (known && costEach !== null) {
-          text += ` no cost to type: a count only fixes the number, and the average cost each stays ${money(costEach)}`;
+          text += ` no cost to type: a count only fixes the number, and the average cost each stays ${costMoney(costEach)}`;
           text += n < cur ? ` (the ${cur - n} missing ${cur - n === 1 ? 'is' : 'are'} recorded as ${money(costEach * (cur - n))} lost).` : '.';
         }
         off = false;
@@ -118,6 +148,7 @@
     }
     segAdd.addEventListener('click', () => {
       mode = 'received';
+      save.textContent = 'save';
       qty.value = '';
       update();
     });
@@ -141,6 +172,7 @@
       el('div', { class: 'seg', role: 'group', 'aria-label': 'how to update' }, segAdd, segSet),
       qtyGrid,
       eachLine,
+      check,
       preview,
       el('div', { class: 'row' }, save, btn('cancel', () => toggle(open.key, open.kind))),
     );
@@ -260,7 +292,7 @@
     $('#pLeft').textContent = counted ? `${p.left} left to sell` : '';
     for (const n of document.querySelectorAll('.cost-only')) n.classList.toggle('hidden', !data.canEdit);
     if (data.canEdit) {
-      $('#pCostEach').textContent = p.costEach === null ? '–' : money(p.costEach);
+      $('#pCostEach').textContent = p.costEach === null ? '–' : costMoney(p.costEach);
       $('#pValue').textContent = p.valueCents === null ? '–' : money(p.valueCents);
       $('#pValueLabel').textContent = counted ? `what the ${p.stock} in stock cost` : 'what the stock cost';
     }
@@ -342,7 +374,8 @@
         ? data.history.map((h) => {
             const amount = h.kind === 'count' ? `stock count ${h.after - h.delta} → ${h.after} ${h.item}` : `${signed(h.delta)} ${h.item}`;
             const parts = h.kind === 'count' ? [] : [what[h.kind] || h.kind];
-            if (h.costCents !== null && (h.kind === 'received' || h.kind === 'added') && h.costCents > 0) parts.push(`${money(h.costCents)} (${money(h.costCents / h.delta)} each)`);
+            if (h.costCents !== null && (h.kind === 'received' || h.kind === 'added') && h.costCents > 0) parts.push(`${money(h.costCents)} (${costMoney(h.costCents / h.delta)} each)`);
+            if (h.costCents === 0 && (h.kind === 'received' || h.kind === 'added')) parts.push('free');
             if (h.costCents !== null && h.kind === 'count' && h.costCents < 0) parts.push(`${money(-h.costCents)} lost`);
             if (h.after === 0 && h.kind !== 'count') parts.push('now sold out');
             if (h.note) parts.push(`"${h.note}"`);
@@ -423,6 +456,14 @@
     const startStock = Number($('#aStock').value || 0);
     const paidCents = $('#aPaid').value.trim() === '' ? undefined : cents($('#aPaid').value);
     if (startStock > 0 && (paidCents === undefined || Number.isNaN(paidCents))) return toast('type what you paid for the starting stock (tax & delivery incl.)', 'bad');
+    if (startStock > 0) {
+      const per = paidCents / startStock;
+      if (paidCents > 0 && per < 1) {
+        return toast(`that's less than a cent each: total paid is the whole bill for all ${startStock}. if one cost ${money(paidCents)}, the total is ${money(paidCents * startStock)}.`, 'bad');
+      }
+      if (paidCents === 0 && !confirm(`$0.00 means these ${startStock} cost nothing (donated). Save as a free delivery?`)) return;
+      if (per > priceCents && !confirm(`Each costs ${costMoney(per)} and sells for ${money(priceCents)}. Save anyway?`)) return;
+    }
     try {
       await api('/api/admin/menu/drinks', {
         method: 'POST',

@@ -138,6 +138,10 @@ changes a developer made before v1.8.0 stay marked "testing" in stock history.
   that comes up short records the missing ones as **lost**. The owner, developer and
   anyone with the menu & stock privilege see costs; the **stock cost** card shows
   today or this month.
+- **A total that makes no sense is caught** (v1.9.1): under a cent each is refused
+  (almost always the price of one typed as the total), $0.00 saves as a free delivery,
+  and a cost each above the selling price asks "save anyway". Costs under a cent show
+  with more digits ($0.0022), never $0.00.
 
 **Offers** (settings tab, v1.9.0). Set up by the owner, the developer and anyone
 with the menu & stock privilege. Two kinds:

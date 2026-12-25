@@ -9,7 +9,9 @@ if (fs.existsSync(envFile)) {
   for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (!m || line.trim().startsWith('#')) continue;
-    const value = m[2].replace(/^(['"])(.*)\1$/, '$2');
+    // Spaces at either end don't count (an invisible space after a token
+    // would otherwise stop it matching).
+    const value = m[2].trim().replace(/^(['"])(.*)\1$/, '$2');
     if (process.env[m[1]] === undefined) process.env[m[1]] = value;
   }
 }

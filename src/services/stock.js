@@ -39,9 +39,16 @@ function log(q, row) {
 }
 
 // What was paid for a delivery, in cents (tax and delivery included).
-function paidCents(v, label = 'What you paid') {
+// $0 is a free (donated) delivery. Anything else under a cent each is
+// almost always the price of one typed as the total, so it's refused.
+function paidCents(v, label = 'What you paid', qty = 1) {
   if (v === undefined || v === null || v === '') throw new HttpError(400, `${label} is needed for every delivery.`);
-  return wholeNumber(v, `${label} (in cents)`, 0, 100000000);
+  const cents = wholeNumber(v, `${label} (in cents)`, 0, 100000000);
+  if (cents > 0 && cents / qty < 1) {
+    const one = `$${(cents / 100).toFixed(2)}`;
+    throw new HttpError(400, `That's less than a cent each. Total paid is the whole bill for all ${qty}: if one costs ${one}, the total is $${((cents * qty) / 100).toFixed(2)}.`);
+  }
+  return cents;
 }
 
 // Changes were once marked "testing" when a developer made them. The
@@ -301,7 +308,7 @@ async function menuOverview({ withCost = false } = {}) {
 async function changeStock({ drinkId, mode, qty, note, paid, actor }) {
   if (mode !== 'received' && mode !== 'count') throw new HttpError(400, 'Choose update stock or stock count.');
   const n = wholeNumber(qty, mode === 'received' ? 'The number received' : 'The number counted', mode === 'received' ? 1 : 0, MAX_STOCK);
-  const cents = mode === 'received' ? paidCents(paid) : null;
+  const cents = mode === 'received' ? paidCents(paid, 'What you paid', n) : null;
   const cleanNote = String(note || '').trim().slice(0, 200) || null;
   return tx(async (q) => {
     let cur;
@@ -344,7 +351,7 @@ async function addDrink(body, actor) {
   const stock = wholeNumber(body.stock ?? 0, 'The starting stock', 0, MAX_STOCK);
   const warnAt = wholeNumber(body.warnAt ?? 6, 'The warning level', 0, 10000);
   // Starting stock is a delivery too, so it needs what was paid for it.
-  const cents = stock > 0 ? paidCents(body.paidCents, 'What you paid for the starting stock') : null;
+  const cents = stock > 0 ? paidCents(body.paidCents, 'What you paid for the starting stock', stock) : null;
   const each = stock > 0 ? Math.round((cents / stock) * 10000) / 10000 : null;
   return tx(async (q) => {
     // Same brand typed with different capitals counts as one brand.
