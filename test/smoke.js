@@ -612,6 +612,49 @@ const ok = (r, label) => {
     ok(await owner2(`/api/admin/events/${ev}`, { method: 'DELETE' }), 'remove event');
     assert.equal(ok(await owner2('/api/admin/costs'), 'costs').costs.length, 3, "an event's costs go with it");
     console.log('ok  stock cost, profit, break even, events and other costs');
+
+    // Offers: free drinks (ticked ones) or a patty price; one per sale, the
+    // bigger saving; patties for the pool never count; a free drink is optional.
+    ok(await owner2(`${M}/patty/stock`, { method: 'POST', body: { mode: 'received', qty: 60, paidCents: 3000 } }), 'patties for offers');
+    const grace = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Grace', flavour: 'Kola Champagne', priceCents: 200, stock: 10, warnAt: 1, paidCents: 900 } }), 'add Grace').id;
+    const pricey = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Grace', flavour: 'Sorrel', priceCents: 300, stock: 10, warnAt: 1, paidCents: 1500 } }), 'add a dearer drink').id;
+    const P = ok(await sam2('/api/register/state'), 'register state').priceCents;
+    assert.equal((await sam2('/api/admin/offers')).status, 403, 'cashiers cannot see offers');
+    assert.equal((await adminTwo('/api/admin/offers', { method: 'POST', body: {} })).status, 403, 'admins need the privilege');
+    assert.equal((await owner2('/api/admin/offers', { method: 'POST', body: { name: 'none ticked', kind: 'drinks', patties: 2, freeQty: 1, drinkIds: [] } })).status, 400, 'tick a drink');
+    assert.equal((await owner2('/api/admin/offers', { method: 'POST', body: { name: 'no deal', kind: 'price', patties: 2, priceCents: 2 * P } })).status, 400, 'a price must be a deal');
+    const drinkDeal = ok(await owner2('/api/admin/offers', { method: 'POST', body: { name: 'Two patty deal', kind: 'drinks', patties: 2, freeQty: 1, drinkIds: [grace] } }), 'free drink offer').id;
+    const bundle = ok(await owner2('/api/admin/offers', { method: 'POST', body: { name: '2 for less', kind: 'price', patties: 2, priceCents: 2 * P - 150, repeat: true } }), 'patty price offer').id;
+    ok(await owner2('/api/admin/offers', { method: 'POST', body: { name: 'Online only', kind: 'price', patties: 1, priceCents: P - 400, atRegister: false } }), 'online only offer');
+    const os = ok(await owner2('/api/admin/offers'), 'offers list');
+    assert.equal(os.offers.length, 3);
+    assert.match(os.offers.find((o) => o.id === drinkDeal).getText, /1 free drink: Grace Kola Champagne/);
+    assert.equal(ok(await sam2('/api/register/state'), 'register state').offers.length, 2, 'register shows its offers only');
+    const graceBefore = ok(await owner2(M), 'menu').drinks.find((d) => d.id === grace).stock;
+    const cash = async (body) => ok(await sam2('/api/register/cash', { method: 'POST', body: { giftQty: 0, ...body } }), 'offer sale');
+    let r = await cash({ selfQty: 2, drinks: [{ id: grace, qty: 1 }] });
+    assert.equal(r.amountCents, 2 * P, 'the free drink beats the patty price');
+    assert.ok(r.lines.includes('offer: Two patty deal'), 'the offer is a receipt line');
+    r = await cash({ selfQty: 2, drinks: [{ id: grace, qty: 1 }, { id: pricey, qty: 1 }] });
+    assert.equal(r.amountCents, 2 * P + 300, 'only ticked drinks go free');
+    r = await cash({ selfQty: 2 });
+    assert.equal(r.amountCents, 2 * P - 150, 'no drink: the patty price applies');
+    r = await cash({ selfQty: 4 });
+    assert.equal(r.amountCents, 4 * P - 300, 'for every 2');
+    r = await cash({ selfQty: 3 });
+    assert.equal(r.amountCents, 3 * P - 150, '3 patties: one pair at the deal price');
+    r = await cash({ selfQty: 0, giftQty: 2 });
+    assert.equal(r.amountCents, 2 * P, 'patties for the pool never count');
+    r = await cash({ selfQty: 1, giftQty: 1 });
+    assert.equal(r.amountCents, 2 * P, 'one for them and one for the pool is not 2');
+    assert.equal(ok(await owner2(M), 'menu').drinks.find((d) => d.id === grace).stock, graceBefore - 2, 'free drinks come off stock');
+    ok(await owner2(`/api/admin/offers/${bundle}/active`, { method: 'POST', body: { active: false } }), 'turn an offer off');
+    r = await cash({ selfQty: 2 });
+    assert.equal(r.amountCents, 2 * P, 'an offer that is off does nothing');
+    const mo = ok(await owner2('/api/admin/money'), 'money');
+    assert.equal(mo.sold.offers.cents, 200 + 200 + 150 + 300 + 150, 'offers given on the today tab');
+    ok(await owner2(`/api/admin/offers/${drinkDeal}`, { method: 'DELETE' }), 'remove an offer');
+    console.log('ok  offers: free drinks, patty price, best one, pool patties, on and off');
   }
 
   // Stripe webhook (only when the server has Stripe keys)

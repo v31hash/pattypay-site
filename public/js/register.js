@@ -24,6 +24,7 @@
   }
   const changed = () => {
     cap();
+    if (state) renderDrinks(state);
     updateCash();
   };
   const cashSelf = stepper($('#cashSelf'), { min: 0, max: 50, value: 1, onChange: changed });
@@ -46,13 +47,57 @@
     return [selfQty ? plural(selfQty, 'patty', 'patties') : '', ...drinks.map((d) => `${d.qty} ${d.name || drinkName(d)}`)].filter(Boolean).join(' + ');
   }
 
+  /* ---------- OFFERS ---------- */
+  // The offer this sale gets (one at most, the bigger saving), worked out
+  // the same way the server does. Patties for the pool never count.
+  function deal() {
+    if (!state || !state.offers || !state.offers.length) return { offer: null, savingCents: 0, free: {}, hint: null };
+    return PPOffers.evaluate(state.offers, { selfQty: cashSelf.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })) }, { pattyCents: state.priceCents, drinks: state.drinks });
+  }
+
+  // Drinks a free drink offer covers, once the customer has enough patties.
+  function freeDrinkIds() {
+    // Still free to pick, or already free in this sale.
+    const d = deal();
+    if (d.hint) return new Set(d.hint.drinkIds);
+    return new Set(Object.keys(d.free).map(Number));
+  }
+
+  function renderOffer(d) {
+    const box = $('#offerBox');
+    const on = Boolean(d.offer || d.hint);
+    box.classList.toggle('hidden', !on);
+    if (!on) return;
+    box.classList.toggle('hint', !d.offer || Boolean(d.hint));
+    if (d.offer && !d.hint) {
+      $('#offerTitle').textContent = `${d.offer.name} ✓`;
+      const free = Object.entries(d.free).map(([id, n]) => {
+        const x = state.drinks.find((y) => y.id === Number(id));
+        return `${n} ${x ? drinkName(x) : 'drink'}`;
+      });
+      $('#offerText').textContent =
+        d.offer.kind === 'price'
+          ? `${plural(d.offer.times * d.offer.patties, 'patty', 'patties')} at the offer price · −${money(d.savingCents, state.currency)} on this sale.`
+          : `${free.join(' + ')} free · −${money(d.savingCents, state.currency)}. hand it over with the patties.`;
+    } else if (d.offer && d.hint) {
+      $('#offerTitle').textContent = `${d.offer.name} is on (−${money(d.savingCents, state.currency)}). a free drink saves more`;
+      $('#offerText').textContent = `${d.hint.name}: the drinks tagged "free" are in the offer. if they pick one, it takes over. they don't have to take one.`;
+    } else {
+      $('#offerTitle').textContent = `${d.hint.name}: they get ${d.hint.left === 1 ? 'a free drink' : `${d.hint.left} free drinks`}`;
+      $('#offerText').textContent = 'the drinks tagged "free" are in the offer. tap one to add it: it goes on the sale for $0.00. ask "which drink would you like with it?" they don\'t have to take one.';
+    }
+  }
+
   /* ---------- SALE ---------- */
   function updateCash() {
     if (!state) return;
     const n = cashSelf.value + cashGift.value;
     const drinks = chosen();
-    const total = n * state.priceCents + drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
-    $('#cashSummary').textContent = saleWhat(cashSelf.value, cashGift.value, drinks) || 'add a patty or a drink';
+    const d = deal();
+    const total = n * state.priceCents + drinks.reduce((sum, x) => sum + x.qty * x.priceCents, 0) - d.savingCents;
+    renderOffer(d);
+    const what = saleWhat(cashSelf.value, cashGift.value, drinks);
+    $('#cashSummary').textContent = what ? `${what}${d.offer ? ` · offer: ${d.offer.name} −${money(d.savingCents, state.currency)}` : ''}` : 'add a patty or a drink';
     $('#cashTotal').textContent = money(total, state.currency);
     const email = payBy === 'cash' ? $('#cashEmail').value.trim() : '';
     $('#cashGo').disabled = (n < 1 && !drinks.length) || (email !== '' && !EMAIL_OK.test(email));
@@ -95,6 +140,7 @@
       if (!d || d.soldOut) cashDrinks.delete(id);
       else if (cashDrinks.get(id) > d.stock) cashDrinks.set(id, d.stock);
     }
+    const free = freeDrinkIds();
     $('#drinkTiles').replaceChildren(
       ...s.drinks.map((d) => {
         const n = cashDrinks.get(d.id) || 0;
@@ -113,7 +159,14 @@
             },
           },
           el('b', { text: drinkName(d) }),
-          el('span', {}, money(d.priceCents, s.currency), ' · ', el('span', { class: 'left', text: d.soldOut ? 'sold out' : `${d.stock} left` })),
+          el(
+            'span',
+            {},
+            money(d.priceCents, s.currency),
+            free.has(d.id) && !d.soldOut ? el('span', { class: 'free-tag', text: 'free' }) : '',
+            ' · ',
+            el('span', { class: 'left', text: d.soldOut ? 'sold out' : `${d.stock} left` }),
+          ),
         );
         if (!n) return tile;
         const minus = el('button', {
@@ -202,9 +255,11 @@
     const selfQty = cashSelf.value;
     const giftQty = cashGift.value;
     const drinks = chosen();
-    const total = (selfQty + giftQty) * state.priceCents + drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
+    const offer = deal();
+    const total = (selfQty + giftQty) * state.priceCents + drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0) - offer.savingCents;
     const email = $('#cashEmail').value.trim();
     const lines = [`${selfQty} for the customer, ${giftQty} for the pool.`, ...drinks.map((d) => `${d.qty} ${drinkName(d)}`)];
+    if (offer.offer) lines.push(`offer: ${offer.offer.name} −${money(offer.savingCents, state.currency)}`);
     if (email) lines.push(`receipt to ${email}`);
     if (!confirm(`Record a cash sale of ${money(total, state.currency)}?\n${lines.join('\n')}`)) return;
     try {

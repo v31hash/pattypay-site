@@ -319,6 +319,51 @@ const STEPS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     ],
   },
+  {
+    name: '010_offers',
+    sql: [
+      // Deals that apply by themselves when a sale qualifies. kind 'drinks':
+      // buy patties, get free_qty free drinks chosen from offer_drinks.
+      // kind 'price': buy patties for price_cents (e.g. 2 for $8.50).
+      // Only patties the customer takes count, never patties for the pool.
+      // repeat_each: once per sale (0) or for every N patties (1).
+      // when_kind: always, dates (from_day to to_day) or event (event_id).
+      `CREATE TABLE offers (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(60) NOT NULL,
+        kind VARCHAR(10) NOT NULL,
+        patties INT NOT NULL,
+        free_qty INT NULL,
+        price_cents INT NULL,
+        repeat_each TINYINT NOT NULL DEFAULT 0,
+        when_kind VARCHAR(10) NOT NULL DEFAULT 'always',
+        from_day DATE NULL,
+        to_day DATE NULL,
+        event_id INT NULL,
+        at_register TINYINT NOT NULL DEFAULT 1,
+        online TINYINT NOT NULL DEFAULT 1,
+        active TINYINT NOT NULL DEFAULT 1,
+        created_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      `CREATE TABLE offer_drinks (
+        offer_id INT NOT NULL,
+        drink_id INT NOT NULL,
+        PRIMARY KEY (offer_id, drink_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+      // The offer a sale got (one at most), what it took off, and for a
+      // patty price, how many bundles. The offer's name is kept as it was.
+      `ALTER TABLE orders ADD COLUMN offer_id INT NULL`,
+      `ALTER TABLE orders ADD COLUMN offer_name VARCHAR(60) NULL`,
+      `ALTER TABLE orders ADD COLUMN offer_kind VARCHAR(10) NULL`,
+      `ALTER TABLE orders ADD COLUMN offer_patties INT NULL`,
+      `ALTER TABLE orders ADD COLUMN offer_price_cents INT NULL`,
+      `ALTER TABLE orders ADD COLUMN offer_times INT NULL`,
+      `ALTER TABLE orders ADD COLUMN discount_cents INT NOT NULL DEFAULT 0`,
+      // How many of a drink line were free with the offer.
+      `ALTER TABLE order_drinks ADD COLUMN free_qty INT NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

@@ -29,6 +29,12 @@
           <div class="stat amber"><b data-bind="available">0</b><span>waiting in the pool</span></div>
         </div>
 
+        <!-- OFFERS: what's on today -->
+        <div class="offers-banner hidden" id="offersBanner">
+          <b>today's offers</b>
+          <span id="offersList"></span>
+        </div>
+
         <div class="card stack" id="orderBox">
           <div class="stepper" id="selfStep">
             <div class="label"><b>for me <span class="tag out hidden" id="selfSoldOut">sold out</span></b><span id="selfNote">pick it up at the booth with a code</span></div>
@@ -39,6 +45,10 @@
             <div class="ctrl"><button type="button" aria-label="one less for the pool">−</button><output>1</output><button type="button" aria-label="one more for the pool">+</button></div>
           </div>
           <p class="small patty-left hidden" id="pattyLeftNote"></p>
+          <div class="offer-box hidden" id="offerBox" role="status">
+            <b id="offerTitle"></b>
+            <span id="offerText"></span>
+          </div>
           <div id="drinksBox" class="drinks-box stack hidden">
             <div>
               <b class="display">add a drink</b>
@@ -63,6 +73,7 @@
   </main>
 
   <script src="/js/common.js?v=dev"></script>
+  <script src="/js/offers-calc.js?v=dev"></script>
   <script src="/js/home.js?v=dev"></script>
 </body>
 </html>

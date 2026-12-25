@@ -35,7 +35,9 @@ function lines(order, drinks, who = 'you') {
   const out = [];
   if (order.self_qty) out.push({ label: `${plural(order.self_qty, 'patty', 'patties')} for ${who}`, cents: order.self_qty * order.price_cents });
   if (order.gift_qty) out.push({ label: `${plural(order.gift_qty, 'patty', 'patties')} for the pool`, cents: order.gift_qty * order.price_cents });
-  for (const d of drinks) out.push({ label: `${d.qty} ${d.name}`, cents: d.qty * d.priceCents });
+  for (const d of drinks) out.push({ label: `${d.qty} ${d.name}${d.freeQty ? ` (${d.freeQty} free)` : ''}`, cents: d.qty * d.priceCents });
+  // The offer, as its own line: what was given free stays on the receipt.
+  if (order.discount_cents) out.push({ label: `offer: ${order.offer_name}`, cents: -order.discount_cents, offer: true });
   return out;
 }
 
@@ -45,6 +47,7 @@ function summary(order, drinks) {
   if (order.self_qty) parts.push(`${order.self_qty} for the buyer`);
   if (order.gift_qty) parts.push(`${order.gift_qty} for the pool`);
   for (const d of drinks) parts.push(`${d.qty} ${d.name}`);
+  if (order.offer_name) parts.push(`offer: ${order.offer_name}`);
   return parts.join(' · ') || 'nothing';
 }
 

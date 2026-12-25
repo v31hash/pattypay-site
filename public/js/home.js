@@ -16,12 +16,58 @@
   }
   const changed = () => {
     cap();
+    if (state) renderDrinks(state);
     update();
   };
   const self = stepper($('#selfStep'), { min: 0, max: 10, value: 0, onChange: changed });
   const gift = stepper($('#giftStep'), { min: 0, max: 20, value: 1, onChange: changed });
 
   const chosenDrinks = () => (state ? state.drinks.filter((d) => drinkQty.get(d.id) > 0).map((d) => ({ ...d, qty: drinkQty.get(d.id) })) : []);
+
+  /* ---------- OFFERS ---------- */
+  // The offer this order gets (one at most, the bigger saving), worked out
+  // the same way the server does. Patties for the pool never count, and a
+  // free drink is optional.
+  function deal() {
+    if (!state || !state.offers || !state.offers.length) return { offer: null, savingCents: 0, free: {}, hint: null };
+    return PPOffers.evaluate(state.offers, { selfQty: self.value, drinks: chosenDrinks().map((d) => ({ id: d.id, qty: d.qty })) }, { pattyCents: state.priceCents, drinks: state.drinks });
+  }
+  function freeDrinkIds() {
+    // Still free to pick, or already free in this sale.
+    const d = deal();
+    if (d.hint) return new Set(d.hint.drinkIds);
+    return new Set(Object.keys(d.free).map(Number));
+  }
+  const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function renderBanner(s) {
+    const items = (s.offers || []).map((o) =>
+      o.kind === 'price'
+        ? `${o.patties} for ${money(o.priceCents, s.currency)}${o.repeat ? ` (for every ${o.patties})` : ''}`
+        : `buy ${o.patties} for you: ${o.freeQty === 1 ? 'a free drink' : `${o.freeQty} free drinks`}`,
+    );
+    $('#offersBanner').classList.toggle('hidden', !items.length);
+    $('#offersList').textContent = items.join(' · ');
+  }
+  function renderOffer(d) {
+    const box = $('#offerBox');
+    box.classList.toggle('hidden', !d.offer && !d.hint);
+    box.classList.toggle('hint', Boolean(d.hint));
+    if (!d.offer && !d.hint) return;
+    const cur = state.currency;
+    if (d.offer && !d.hint) {
+      $('#offerTitle').textContent = `${d.offer.name} ✓`;
+      $('#offerText').textContent =
+        d.offer.kind === 'price'
+          ? `${pl(d.offer.times * d.offer.patties, 'patty', 'patties')} at the offer price: ${money(d.savingCents, cur)} off.`
+          : `your ${Object.keys(d.free).length > 1 || Object.values(d.free)[0] > 1 ? 'drinks are' : 'drink is'} free: ${money(d.savingCents, cur)} off.`;
+    } else if (d.offer) {
+      $('#offerTitle').textContent = `you're getting ${d.offer.name} (${money(d.savingCents, cur)} off)`;
+      $('#offerText').textContent = `pick a drink tagged "free" and it's free instead (${d.hint.name}), which saves more. no drink? no problem, carry on to checkout.`;
+    } else {
+      $('#offerTitle').textContent = `pick your free drink 🎉`;
+      $('#offerText').textContent = `${d.hint.name}: ${d.hint.left === 1 ? 'a drink' : `${d.hint.left} drinks`} tagged "free" below ${d.hint.left === 1 ? 'is' : 'are'} on us. no drink? no problem, carry on to checkout.`;
+    }
+  }
 
   function update() {
     if (!state) return;
@@ -30,8 +76,11 @@
     if (self.value) lines.push([`${self.value} ${self.value === 1 ? 'patty' : 'patties'} for me`, self.value * state.priceCents]);
     if (gift.value) lines.push([`${gift.value} ${gift.value === 1 ? 'patty' : 'patties'} for the pool`, gift.value * state.priceCents]);
     for (const d of chosenDrinks()) lines.push([`${d.qty} ${d.brand} ${d.flavour}`, d.qty * d.priceCents]);
+    const offer = deal();
+    renderOffer(offer);
+    if (offer.offer) lines.push([`offer: ${offer.offer.name}`, -offer.savingCents]);
     const total = lines.reduce((sum, [, c]) => sum + c, 0);
-    $('#orderLines').replaceChildren(...lines.map(([text, c]) => el('li', {}, el('span', { text }), el('span', { text: money(c, cur) }))));
+    $('#orderLines').replaceChildren(...lines.map(([text, c]) => el('li', { class: c < 0 ? 'offer' : '' }, el('span', { text }), el('span', { text: money(c, cur) }))));
     $('#orderLines').classList.toggle('hidden', lines.length < 2);
     $('#summary').textContent = lines.length ? 'total' : 'choose at least one';
     $('#total').textContent = money(total, cur);
@@ -41,7 +90,8 @@
   // Drinks, grouped by brand, each with its own - n + control.
   function renderDrinks(s) {
     $('#drinksBox').classList.toggle('hidden', !s.drinks.length);
-    const key = JSON.stringify(s.drinks.map((d) => [d.id, d.priceCents, d.soldOut, d.left]));
+    const free = freeDrinkIds();
+    const key = JSON.stringify([s.drinks.map((d) => [d.id, d.priceCents, d.soldOut, d.left]), [...free]]);
     if (key === drinksKey) return;
     drinksKey = key;
     const list = [];
@@ -55,7 +105,13 @@
       const label = el(
         'div',
         { class: 'label' },
-        el('b', {}, d.flavour, el('span', { class: 'muted price', text: ` · ${money(d.priceCents, s.currency)}` })),
+        el(
+          'b',
+          {},
+          d.flavour,
+          el('span', { class: 'muted price', text: ` · ${money(d.priceCents, s.currency)}` }),
+          free.has(d.id) && !d.soldOut ? el('span', { class: 'free-tag', text: 'free' }) : '',
+        ),
         d.left ? el('span', { class: 'left', text: `only ${d.left} left` }) : '',
       );
       if (d.soldOut) {
@@ -87,6 +143,7 @@
 
   function render(s) {
     state = s;
+    renderBanner(s);
     for (const node of document.querySelectorAll('[data-bind]')) {
       const k = node.dataset.bind;
       if (k in s) node.textContent = s[k];

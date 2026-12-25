@@ -12,6 +12,7 @@ const { deviceId } = require('../lib/sessions');
 const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
+const offers = require('../services/offers');
 const { paymentMode, createCheckout } = require('../services/stripe');
 
 const router = express.Router();
@@ -25,7 +26,14 @@ async function onlineMode(s) {
 /* ---------- STATE ---------- */
 router.get('/state', async (req, res) => {
   const s = await getSettings();
-  const [numbers, today, drinks, patty, left] = await Promise.all([pool.poolNumbers(), pool.todayStats(), stock.drinksForSale(), stock.pattyStock(), stock.pattiesLeft()]);
+  const [numbers, today, drinks, patty, left, live] = await Promise.all([
+    pool.poolNumbers(),
+    pool.todayStats(),
+    stock.drinksForSale(),
+    stock.pattyStock(),
+    stock.pattiesLeft(),
+    offers.live('online'),
+  ]);
   res.set('Cache-Control', 'no-store');
   res.json({
     businessName: s.businessName,
@@ -44,6 +52,9 @@ router.get('/state', async (req, res) => {
     pattiesLeft: left,
     drinks: drinks.map(({ stock: _left, ...d }) => d), // exact counts stay private
     maxDrinkQty: stock.MAX_DRINK_QTY,
+    // Offers on now: the page shows them as the order is put together; the
+    // server works the price out again (public/js/offers-calc.js).
+    offers: live,
   });
 });
 
@@ -79,7 +90,7 @@ router.post('/order/:id/demo-pay', async (req, res) => {
 router.get('/order/:id', async (req, res) => {
   if (!UUID.test(req.params.id)) throw new HttpError(404, 'Not found.');
   const [o] = await query(
-    `SELECT id, receipt_no, channel, status, self_qty, gift_qty, price_cents, amount_cents, paid_at FROM orders
+    `SELECT id, receipt_no, channel, status, self_qty, gift_qty, price_cents, amount_cents, paid_at, offer_name, discount_cents FROM orders
       WHERE id = ? AND channel IN ('online', 'booth') AND created_at > NOW() - INTERVAL 60 DAY`,
     [req.params.id],
   );

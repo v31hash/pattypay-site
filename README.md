@@ -139,6 +139,26 @@ changes a developer made before v1.8.0 stay marked "testing" in stock history.
   anyone with the menu & stock privilege see costs; the **stock cost** card shows
   today or this month.
 
+**Offers** (settings tab, v1.9.0). Set up by the owner, the developer and anyone
+with the menu & stock privilege. Two kinds:
+
+- **Free drinks**: buy N patties, get free drinks the customer picks from the drinks
+  you tick (e.g. "buy 2, get a free Grace or any drink up to $2.00" = tick those).
+- **A patty price**: buy N patties for a set price (e.g. 2 for $8.50).
+
+Each offer: once per sale or for every N patties; always, between dates or during an
+event; at the register, online, or both; on or off. Rules:
+
+- Only patties the customer takes count. **Patties for the pool never do.**
+- **One offer per sale**: if more than one fits, the one that saves the most.
+- A free drink is **optional**: the sale goes through without one.
+- The register and the order page show the offer as the sale is put together (and
+  tag the drinks that are free); the server works the price out again from its own
+  prices (`public/js/offers-calc.js` runs in both places, so they agree).
+- Free drinks still come off stock and count their cost. Receipts show the offer as
+  a line (`offer: Two patty deal −$2.00`); Stripe's page lists a free drink at $0.00
+  and a patty price as its own line, so its receipt matches.
+
 **Profit and break even** (today tab, v1.8.0). For the owner, the developer and
 anyone with the menu & stock privilege; cashiers and other admins never see it.
 A switch shows **today**, each **event** (from its first day until 2 weeks after its
@@ -197,6 +217,8 @@ src/server.js          web server, security headers, pages
 src/migrations.js      database tables (created automatically on start)
 src/services/pool.js   the pool, orders, codes: all the money logic
 src/services/money.js  profit, break even, events and other costs
+src/services/offers.js offers: settings and which offers are on now
+public/js/offers-calc.js  which offer a sale gets (server and pages)
 src/services/stripe.js Stripe Checkout and webhook
 src/routes/            public, auth, register and admin API
 public/                pages, styles, scripts, fonts

@@ -61,6 +61,11 @@
               <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
               <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
             </div>
+            <!-- OFFER: the offer this sale gets, or a free drink to pick -->
+            <div class="offer-box hidden" id="offerBox" role="status">
+              <b id="offerTitle"></b>
+              <span id="offerText"></span>
+            </div>
             <div id="drinkArea" class="stack hidden">
               <p class="small"><b class="display">drinks</b> <span class="muted">· tap to add, tap the number to take one off</span></p>
               <div class="drink-tiles" id="drinkTiles"></div>
@@ -195,6 +200,7 @@
     </div>
   </main>
   <script src="/js/common.js?v=dev"></script>
+  <script src="/js/offers-calc.js?v=dev"></script>
   <script src="/js/register.js?v=dev"></script>
 </body>
 </html>

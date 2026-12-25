@@ -356,6 +356,89 @@
           </div>
           <p class="small muted">changing or removing a cost changes past break even figures too, so the totals always match the list.</p>
         </section>
+
+        <!-- OFFERS (owner, developer, menu & stock privilege) -->
+        <section class="card stack hidden" id="offersCard" data-can="money">
+          <div class="row between">
+            <h3>offers</h3>
+            <button class="btn small amber" type="button" id="ofAdd">+ add an offer</button>
+          </div>
+          <p class="small muted">a deal that applies by itself when the sale qualifies, at the register and online. only patties the customer takes count: patties for the pool never do. one offer per sale: if more than one fits, the customer gets the one that saves them the most. a free drink is optional, and still comes off stock.</p>
+          <form id="ofForm" class="stock-panel stack hidden" autocomplete="off">
+            <b class="panel-title" id="ofFormTitle">add an offer</b>
+            <div class="settings-grid">
+              <div class="field"><label for="ofName">name <span class="label-sub">shown to customers and on receipts</span></label><input id="ofName" maxlength="60" placeholder="e.g. Two patty deal"></div>
+              <div class="field"><label for="ofPatties">they buy <span class="label-sub">patties for themselves</span></label><input id="ofPatties" inputmode="numeric" maxlength="2" placeholder="2"></div>
+            </div>
+            <fieldset class="how-often">
+              <legend>they get</legend>
+              <div class="chips" id="ofKind">
+                <button type="button" class="chip" data-kind="drinks" aria-pressed="false">free drinks</button>
+                <button type="button" class="chip" data-kind="price" aria-pressed="false">a patty price</button>
+              </div>
+            </fieldset>
+            <div class="stack" id="ofDrinksPart">
+              <div class="field"><label for="ofFreeQty">how many free drinks</label><input id="ofFreeQty" inputmode="numeric" maxlength="2" placeholder="1"></div>
+              <fieldset class="how-often">
+                <legend>which drinks can they choose from <span class="label-sub">tick the ones in the offer</span></legend>
+                <div class="offer-drinks" id="ofDrinks"></div>
+              </fieldset>
+              <div class="row">
+                <button class="btn small" type="button" id="ofAll">tick all</button>
+                <button class="btn small" type="button" id="ofUpTo">tick all up to $2.00</button>
+                <button class="btn small" type="button" id="ofClear">clear</button>
+              </div>
+              <p class="small muted">the customer picks from the ticked drinks. a drink added to the menu later isn't in the offer until you tick it.</p>
+            </div>
+            <div class="field hidden" id="ofPricePart">
+              <label for="ofPrice">for (dollars)</label>
+              <span class="money-input"><span aria-hidden="true">$</span><input id="ofPrice" inputmode="decimal" placeholder="8.50" maxlength="8"></span>
+              <span class="small muted" id="ofPriceNote"></span>
+            </div>
+            <fieldset class="how-often">
+              <legend>how many times</legend>
+              <div class="chips" id="ofRepeat">
+                <button type="button" class="chip" data-repeat="0" aria-pressed="true">once per sale</button>
+                <button type="button" class="chip" data-repeat="1" aria-pressed="false" id="ofEvery">for every N patties</button>
+              </div>
+            </fieldset>
+            <fieldset class="how-often">
+              <legend>when</legend>
+              <div class="chips" id="ofWhen">
+                <button type="button" class="chip" data-when="always" aria-pressed="true">always</button>
+                <button type="button" class="chip" data-when="dates" aria-pressed="false">between dates</button>
+                <button type="button" class="chip" data-when="event" aria-pressed="false">during an event</button>
+              </div>
+            </fieldset>
+            <div class="settings-grid">
+              <div class="field hidden" id="ofFromField"><label for="ofFrom">first day</label><input id="ofFrom" type="date"></div>
+              <div class="field hidden" id="ofToField"><label for="ofTo">last day</label><input id="ofTo" type="date"></div>
+              <div class="field hidden" id="ofEventField"><label for="ofEvent">which event</label><select id="ofEvent"></select></div>
+            </div>
+            <fieldset class="how-often">
+              <legend>where</legend>
+              <div class="row">
+                <label class="tick"><input type="checkbox" id="ofRegister" checked> register</label>
+                <label class="tick"><input type="checkbox" id="ofOnline" checked> online order page</label>
+              </div>
+            </fieldset>
+            <p class="offer-say" id="ofSay" role="status"></p>
+            <div class="row">
+              <button class="btn small ink" type="submit">save offer</button>
+              <button class="btn small" type="button" id="ofCancel">cancel</button>
+              <button class="btn small danger push-right hidden" type="button" id="ofRemove">remove offer</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>offer</th><th>they buy</th><th>they get</th><th>when</th><th>on</th><th></th></tr>
+              </thead>
+              <tbody id="ofRows"></tbody>
+            </table>
+          </div>
+          <p class="small muted">turning an offer off keeps it in the list, for next time. receipts and the today tab show what each offer gave away.</p>
+        </section>
       </section>
 
       <!-- POOL -->
@@ -513,6 +596,7 @@
   <script src="/js/help.js?v=dev"></script>
   <script src="/js/stock.js?v=dev"></script>
   <script src="/js/money.js?v=dev"></script>
+  <script src="/js/offers.js?v=dev"></script>
   <script src="/js/admin.js?v=dev"></script>
 </body>
 </html>

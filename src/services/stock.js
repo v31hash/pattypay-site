@@ -147,11 +147,11 @@ async function priceDrinks(items, q = query) {
 // What an order bought, for the thanks page and the register.
 async function orderDrinks(orderId, q = query) {
   const rows = await q(
-    `SELECT od.qty, od.price_cents, d.brand, d.flavour FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+    `SELECT od.qty, od.price_cents, od.free_qty, d.brand, d.flavour FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
       WHERE od.order_id = ? ORDER BY d.brand, d.flavour`,
     [orderId],
   );
-  return rows.map((r) => ({ name: drinkName(r), qty: r.qty, priceCents: r.price_cents }));
+  return rows.map((r) => ({ name: drinkName(r), qty: r.qty, priceCents: r.price_cents, freeQty: r.free_qty || 0 }));
 }
 
 // Takes an order's drinks out of stock (inside the payment transaction).

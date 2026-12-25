@@ -36,10 +36,22 @@ async function createCheckout(order) {
     price_data: { currency: config.currency, unit_amount: unitAmount, product_data: { name, description } },
   });
   const forYou = booth ? 'Handed over at the counter once you have paid.' : 'Pick it up at the booth with the code you get after paying.';
+  // An offer shows on Stripe's page too, so its receipt matches ours: a
+  // patty price as its own line, free drinks at $0.00.
   const lineItems = [];
-  if (order.self_qty > 0) lineItems.push(item('Patty for you', forYou, order.self_qty));
+  let selfLeft = order.self_qty;
+  if (order.offer_kind === 'price' && order.offer_times > 0) {
+    const n = order.offer_times * order.offer_patties;
+    lineItems.push(item(`${order.offer_patties} patties for you (${order.offer_name})`, forYou, order.offer_times, order.offer_price_cents));
+    selfLeft -= n;
+  }
+  if (selfLeft > 0) lineItems.push(item('Patty for you', forYou, selfLeft));
   if (order.gift_qty > 0) lineItems.push(item('Gifted patty', 'Goes into the community pool for a stranger.', order.gift_qty));
-  for (const d of await orderDrinks(order.id)) lineItems.push(item(d.name, booth ? forYou : 'Picked up at the booth with your code.', d.qty, d.priceCents));
+  const pickupNote = booth ? forYou : 'Picked up at the booth with your code.';
+  for (const d of await orderDrinks(order.id)) {
+    if (d.qty - d.freeQty > 0) lineItems.push(item(d.name, pickupNote, d.qty - d.freeQty, d.priceCents));
+    if (d.freeQty > 0) lineItems.push(item(`${d.name} (free with ${order.offer_name})`, pickupNote, d.freeQty, 0));
+  }
   const back = booth ? `${config.publicOrigin}/paid?o=${order.id}` : null;
   const session = await stripe.checkout.sessions.create(
     {

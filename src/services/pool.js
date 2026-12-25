@@ -16,6 +16,7 @@
 const crypto = require('node:crypto');
 const { query, tx } = require('../db');
 const { HttpError, randomCode, dayStartUtc, dayEndUtc } = require('../lib/util');
+const offers = require('./offers');
 const stock = require('./stock');
 
 const FREE_CODE_LEN = 4; // short-lived, typed at the register
@@ -95,17 +96,39 @@ async function todayStats() {
 // holdMinutes: scan to pay and tap to pay keep the patties and drinks
 // aside this long. numberNow: tap to pay needs the receipt number before
 // the payment, for the cashier to type in Stripe's note.
+// The best offer that's on (one at most) is worked out here, from the
+// server's own prices, and taken off the total.
 async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, email, drinks = [], holdMinutes = 0, numberNow = false }) {
   const id = crypto.randomUUID();
   const drinksCents = drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
+  const deal = await offers.forSale({ channel, selfQty, drinks, pattyCents: priceCents });
+  const o = deal.offer;
   await tx(async (q) => {
     await q(
-      `INSERT INTO orders (id, channel, status, self_qty, gift_qty, price_cents, amount_cents, recorded_by, email, hold_until)
-       VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ${holdMinutes ? 'NOW() + INTERVAL ? MINUTE' : '?'})`,
-      [id, channel, selfQty, giftQty, priceCents, (selfQty + giftQty) * priceCents + drinksCents, recordedBy || null, email || null, holdMinutes || null],
+      `INSERT INTO orders (id, channel, status, self_qty, gift_qty, price_cents, amount_cents, recorded_by, email, hold_until,
+                           offer_id, offer_name, offer_kind, offer_patties, offer_price_cents, offer_times, discount_cents)
+       VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ${holdMinutes ? 'NOW() + INTERVAL ? MINUTE' : '?'}, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        channel,
+        selfQty,
+        giftQty,
+        priceCents,
+        (selfQty + giftQty) * priceCents + drinksCents - deal.savingCents,
+        recordedBy || null,
+        email || null,
+        holdMinutes || null,
+        o ? o.id : null,
+        o ? o.name : null,
+        o ? o.kind : null,
+        o ? o.patties : null,
+        o ? o.priceCents : null,
+        o ? o.times : null,
+        deal.savingCents,
+      ],
     );
     for (const d of drinks) {
-      await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents) VALUES (?, ?, ?, ?)', [id, d.id, d.qty, d.priceCents]);
+      await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents, free_qty) VALUES (?, ?, ?, ?, ?)', [id, d.id, d.qty, d.priceCents, deal.free[d.id] || 0]);
     }
     if (numberNow) {
       await lockPool(q); // receipt numbers are handed out under the pool lock
@@ -148,7 +171,8 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
     const drinksCents = drinks.reduce((sum, d) => sum + d.qty * d.priceCents, 0);
     if (order.self_qty > 0 || drinks.length) {
       const what = [order.self_qty ? `${order.self_qty} for the buyer` : '', ...drinks.map((d) => `${d.qty} ${d.name}`)].filter(Boolean).join(', ');
-      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents + drinksCents, orderId, actorId, note: `${order.channel}, ${what}`.slice(0, 250) });
+      const offer = order.offer_name ? `, offer ${order.offer_name}` : '';
+      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents + drinksCents - (order.discount_cents || 0), orderId, actorId, note: `${order.channel}, ${what}${offer}`.slice(0, 250) });
       // Drinks come off stock once paid for.
       if (drinks.length) await stock.takeDrinks(q, orderId, { actorId, note: order.channel });
       // Cash and scan to pay buyers get their patty and drinks over the

@@ -206,6 +206,7 @@
       row('free patties handed out', data.freeGiven, 0, s.pool.freeCostCents),
       ...s.drinks.map((d) => row(d.name, d.qty, d.salesCents, d.costCents)),
     ];
+    if (s.offers && s.offers.cents) rows.push(row('offers given', s.offers.count, -s.offers.cents, 0, 'free drinks and patty prices, taken off the sales above'));
     $('#mSold').replaceChildren(...rows);
   }
 

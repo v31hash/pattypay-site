@@ -250,7 +250,7 @@ async function summary(view) {
 
   const [orders, refunds, outRows, costLogs, drinkRows, ledgerRows, [pool], s, costs, events, stockCost, sw] = await Promise.all([
     query(
-      `SELECT id, channel, self_qty, gift_qty, price_cents, amount_cents, paid_at, fee_cents, stripe_payment_intent
+      `SELECT id, channel, self_qty, gift_qty, price_cents, amount_cents, paid_at, fee_cents, stripe_payment_intent, discount_cents
          FROM orders WHERE status IN ('paid', 'refunded') AND paid_at >= ? AND paid_at < ? ORDER BY paid_at`,
       [fromUtc, toUtc],
     ),
@@ -386,6 +386,11 @@ async function summary(view) {
       salesCents: Number(d.sales),
       costCents: costFor(d.id, ['sale', 'refund']),
     })),
+    // What offers took off (free drinks, patty prices).
+    offers: {
+      count: orders.filter((o) => o.discount_cents > 0).length,
+      cents: orders.reduce((sum, o) => sum + (o.discount_cents || 0), 0),
+    },
   };
   const led = Object.fromEntries(ledgerRows.map((r) => [r.type, Number(r.n)]));
 

@@ -23,6 +23,7 @@ const stock = require('../services/stock');
 const receipts = require('../services/receipts');
 const tap = require('../services/tap');
 const money = require('../services/money');
+const offers = require('../services/offers');
 const { paymentMode, saveStripeReceipt } = require('../services/stripe');
 
 const { PERMS, FULL_NAME_SQL } = accounts;
@@ -140,6 +141,39 @@ router.patch('/costs/:id', moneyOnly, async (req, res) => {
 });
 router.delete('/costs/:id', moneyOnly, async (req, res) => {
   res.json(await money.deleteCost(idOf(req), req.user));
+});
+
+/* ---------- OFFERS ---------- */
+// Set up by the owner, developer and anyone with the menu & stock privilege.
+const menuOnly = (req, res, next) => {
+  if (!accounts.canEditMenu(req.user)) throw new HttpError(403, 'Only the owner, or someone with the menu & stock privilege, can change offers.');
+  next();
+};
+router.get('/offers', menuOnly, async (req, res) => {
+  const [list, drinks, events] = await Promise.all([
+    offers.list(),
+    query('SELECT id, brand, flavour, price_cents, on_sale, stock FROM drinks ORDER BY brand, flavour'),
+    money.listEvents(),
+  ]);
+  const s = await getSettings();
+  res.json({
+    offers: list,
+    pattyCents: s.priceCents,
+    drinks: drinks.map((d) => ({ id: d.id, name: `${d.brand} ${d.flavour}`, priceCents: d.price_cents, onSale: Boolean(d.on_sale), stock: d.stock })),
+    events,
+  });
+});
+router.post('/offers', menuOnly, async (req, res) => {
+  res.json(await offers.save(null, req.body || {}, req.user));
+});
+router.patch('/offers/:id', menuOnly, async (req, res) => {
+  res.json(await offers.save(idOf(req), req.body || {}, req.user));
+});
+router.post('/offers/:id/active', menuOnly, async (req, res) => {
+  res.json(await offers.setActive(idOf(req), Boolean(req.body && req.body.active), req.user));
+});
+router.delete('/offers/:id', menuOnly, async (req, res) => {
+  res.json(await offers.remove(idOf(req), req.user));
 });
 
 /* ---------- SETTINGS-AND-POOL ---------- */

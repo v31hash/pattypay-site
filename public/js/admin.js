@@ -42,6 +42,7 @@
     if (name === 'stock') PPStock.load(me).catch((err) => toast(err.message, 'bad'));
     if (name === 'today' && can.money) PPMoney.today(true).catch((err) => toast(err.message, 'bad'));
     if (name === 'settings' && can.money) PPMoney.settings().catch((err) => toast(err.message, 'bad'));
+    if (name === 'settings' && can.money) PPOfferSettings.load().catch((err) => toast(err.message, 'bad'));
   }
   // Hide what this role can't use (the server checks again on every call).
   function applyAbilities() {

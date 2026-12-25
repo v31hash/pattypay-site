@@ -13,6 +13,7 @@ const { PERMS } = require('../services/accounts');
 const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
+const offers = require('../services/offers');
 const { canSend } = require('../services/email');
 const { query } = require('../db');
 const { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments } = require('../services/stripe');
@@ -69,6 +70,7 @@ router.get('/state', async (req, res) => {
     tapPromptMinutes: TAP_PROMPT_MINUTES,
     qrMinutes: QR_MINUTES,
     putBackMinutes: pool.PUT_BACK_MINUTES,
+    offers: await offers.live('register'), // offers on now at the register
   });
 });
 
