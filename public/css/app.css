@@ -3232,3 +3232,60 @@ body.ink .problem {
   border-color: #c0392b;
   box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.18);
 }
+
+/* ------------------------------------------------------------
+   POWERED-BY
+   "Powered by Venture31" at the bottom of every page, with the
+   logo version that suits the page: colour on cream, black on
+   amber, white on dark.
+   ------------------------------------------------------------ */
+.powered {
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px 28px;
+}
+
+.powered a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 0.8rem var(--body);
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.powered a:hover b,
+.powered a:focus-visible b {
+  text-decoration: underline;
+}
+
+.powered b {
+  font-weight: 700;
+}
+
+.powered .mark {
+  display: none;
+  width: 30px;
+  height: 22px;
+}
+
+.powered .mark-colour {
+  display: inline-block;
+}
+
+body.amber .powered a {
+  color: var(--ink);
+}
+
+body.amber .powered .mark-colour,
+body.ink .powered .mark-colour,
+body.chilli .powered .mark-colour {
+  display: none;
+}
+
+body.amber .powered .mark-black,
+body.ink .powered .mark-white,
+body.chilli .powered .mark-white {
+  display: inline-block;
+}
