@@ -246,6 +246,12 @@
         {},
         ...r.lines.map((l) => el('div', { class: 'receipt-line' }, el('span', { text: l.label }), el('span', { text: money(l.cents, cur) }))),
         el('div', { class: 'receipt-line total' }, el('span', { text: 'total' }), el('span', { text: money(r.amountCents, cur) })),
+        ...(r.cashCents !== null && r.cashCents !== undefined
+          ? [
+              el('div', { class: 'receipt-line' }, el('span', { text: 'cash received' }), el('span', { text: money(r.cashCents, cur) })),
+              el('div', { class: 'receipt-line' }, el('span', { text: 'change given' }), el('span', { text: money(r.changeCents, cur) })),
+            ]
+          : []),
       ),
       el('div', { class: 'receipt-meta small' }, ...meta),
     );

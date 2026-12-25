@@ -96,13 +96,25 @@ router.post('/cash', rateLimit('cash', 60, 60, perUser), async (req, res) => {
   const s = await getSettings();
   const email = cleanEmail(req.body?.email, { label: 'The receipt email' });
   const { selfQty, giftQty, drinks } = await readSale(req.body);
+  // Cash received is optional; when given it must cover the total.
+  const raw = req.body && req.body.cashCents;
+  const cashCents = raw === undefined || raw === null || raw === '' ? null : Number(raw);
+  if (cashCents !== null && (!Number.isInteger(cashCents) || cashCents < 0 || cashCents > 10000000)) throw new HttpError(400, 'Cash received must be an amount in dollars.');
   const order = await pool.createOrder({ channel: 'cash', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, email, drinks });
+  if (cashCents !== null && cashCents < order.amount_cents) {
+    await query("DELETE FROM order_drinks WHERE order_id = ?", [order.id]);
+    await query("DELETE FROM orders WHERE id = ? AND status = 'pending'", [order.id]);
+    throw new HttpError(400, `That's not enough: $${((order.amount_cents - cashCents) / 100).toFixed(2)} short.`);
+  }
+  if (cashCents !== null) await query('UPDATE orders SET cash_cents = ? WHERE id = ?', [cashCents, order.id]);
   const { order: paid } = await pool.markOrderPaid(order.id, { actorId: req.user.id });
   const sent = email ? await receipts.sendCashReceipt(order.id) : null;
   res.json({
     ok: true,
     receipt: receipts.receiptNo(paid.receipt_no),
     amountCents: order.amount_cents,
+    cashCents,
+    changeCents: cashCents === null ? null : cashCents - order.amount_cents,
     lines: receipts.lines(paid, await stock.orderDrinks(order.id), 'them').map((l) => l.label),
     email,
     emailed: sent ? sent.sent : null,

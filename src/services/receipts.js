@@ -73,7 +73,13 @@ async function sendCashReceipt(orderId) {
     block: email.receiptBlock({
       title: `receipt ${receiptNo(order.receipt_no)}`,
       when: when(order.paid_at),
-      lines: [...rows, ['total', money(order.amount_cents)]],
+      lines: [
+        ...rows,
+        ['total', money(order.amount_cents)],
+        ...(order.cash_cents !== null && order.cash_cents !== undefined
+          ? [['cash received', money(order.cash_cents)], ['change given', money(order.cash_cents - order.amount_cents)]]
+          : []),
+      ],
       meta: [`paid in cash at the booth${order.cashier ? ` · served by ${order.cashier}` : ''}`, 'pattypay.ca'],
     }),
     footer: ["you got this because you asked for a receipt at the booth. we don't use your email for anything else."],
@@ -214,6 +220,8 @@ async function detail(no, { refreshStripe } = {}) {
     cashier: o.cashier || null,
     lines: lines(o, drinks, 'the buyer'),
     amountCents: o.amount_cents,
+    cashCents: o.cash_cents ?? null,
+    changeCents: o.cash_cents === null || o.cash_cents === undefined ? null : o.cash_cents - o.amount_cents,
     email: maskEmail(o.email),
     receiptSentAt: o.receipt_sent_at,
     stripe: o.channel !== 'cash' ? { receiptNo: o.stripe_receipt_no, url: o.stripe_receipt_url, paymentId: o.stripe_payment_intent } : null,

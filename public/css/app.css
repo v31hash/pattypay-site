@@ -3289,3 +3289,88 @@ body.ink .powered .mark-white,
 body.chilli .powered .mark-white {
   display: inline-block;
 }
+
+/* ------------------------------------------------------------
+   OFFERS-LIST
+   Every offer that's on, by name: order page and register.
+   ------------------------------------------------------------ */
+.offers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offers-list b {
+  font-family: var(--display);
+}
+
+.card.dark .offers-banner {
+  background: transparent;
+  color: var(--cream);
+}
+
+.card.dark .offers-banner b {
+  color: var(--amber);
+}
+
+.card.dark .offers-banner .offers-list b {
+  color: var(--cream);
+}
+
+/* ------------------------------------------------------------
+   CASH-RECEIVED
+   What the customer hands over for a cash sale, and the change.
+   ------------------------------------------------------------ */
+.cash-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.cash-row .money-input {
+  flex: 1 1 140px;
+}
+
+.cash-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cash-change {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  padding: 12px 16px;
+  font: 700 1.3rem var(--display);
+  border-radius: 14px;
+}
+
+.cash-change.ok {
+  color: #7fd9a8;
+  background: rgba(47, 163, 107, 0.18);
+  border: 3px solid var(--leaf);
+}
+
+.cash-change.short {
+  color: #ffb4a6;
+  background: rgba(224, 69, 47, 0.18);
+  border: 3px solid var(--chilli);
+}
+
+.cash-change.none {
+  font: 600 0.9rem var(--body);
+  color: var(--muted);
+  border: 2px dashed rgba(255, 241, 214, 0.3);
+}
+
+.cash-received .money-input input {
+  font: 700 1.2rem var(--display);
+  color: var(--ink);
+  background: #ffffff;
+}

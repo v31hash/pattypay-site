@@ -61,6 +61,12 @@
               <div class="label"><b>for the pool</b><span>goes to a stranger</span></div>
               <div class="ctrl"><button type="button" aria-label="one less">−</button><output>0</output><button type="button" aria-label="one more">+</button></div>
             </div>
+            <!-- OFFERS: every offer that's on -->
+            <div class="offers-banner hidden" id="regOffers">
+              <b>today's offers</b>
+              <ul class="offers-list" id="regOffersList"></ul>
+              <span class="small">the sale gets the best one by itself. patties for the pool don't count.</span>
+            </div>
             <!-- OFFER: the offer this sale gets, or a free drink to pick -->
             <div class="offer-box hidden" id="offerBox" role="status">
               <b id="offerTitle"></b>
@@ -85,7 +91,22 @@
             </div>
             <p class="small muted hidden" id="cardNote">no email box: stripe asks for their email on their phone and sends the receipt.</p>
             <p class="small muted hidden" id="tapNote">you take the payment in the stripe terminal app on your phone. patty pay gives you a receipt number to put in the note, so the payment finds this sale.</p>
-            <div class="total"><span id="cashSummary">1 patty</span><b id="cashTotal">$5.00</b></div>
+            <div class="total"><span id="cashSummary">add a patty or a drink</span><b id="cashTotal">$0.00</b></div>
+            <!-- CASH-RECEIVED: optional, shows the change to give back -->
+            <div class="field cash-received" id="cashReceived">
+              <label for="cashIn">cash received <span class="muted">(optional)</span></label>
+              <div class="cash-row">
+                <span class="money-input"><span aria-hidden="true">$</span><input id="cashIn" inputmode="decimal" placeholder="0.00" maxlength="8" autocomplete="off"></span>
+                <div class="cash-quick" id="cashQuick">
+                  <button type="button" class="btn small" data-cash="exact">exact</button>
+                  <button type="button" class="btn small" data-cash="1000">$10</button>
+                  <button type="button" class="btn small" data-cash="2000">$20</button>
+                  <button type="button" class="btn small" data-cash="5000">$50</button>
+                  <button type="button" class="btn small" data-cash="10000">$100</button>
+                </div>
+              </div>
+              <div class="cash-change none" id="cashChange" role="status">type what they hand you to see the change</div>
+            </div>
             <button class="btn amber" id="cashGo" type="button">record cash sale</button>
           </div>
 

@@ -93,7 +93,8 @@ const ok = (r, label) => {
     ok(await owner('/api/admin/settings', { method: 'PATCH', body: { onlinePayments: true, priceCents: 500 } }), 'settings');
     const st = ok(await anon('/api/state'), 'state');
     assert.equal(st.onlinePayments, 'demo');
-    assert.equal(st.available, 0);
+    assert.equal(st.poolWaiting, false);
+    assert.equal(st.available, undefined, 'no pool count on public pages');
     const ord = ok(await anon('/api/order', { method: 'POST', body: { selfQty: 1, giftQty: 2 } }), 'order');
     assert.equal((await anon('/api/order', { method: 'POST', body: { selfQty: 0, giftQty: 0 } })).status, 400);
     assert.equal((await anon('/api/order', { method: 'POST', body: { selfQty: 1, giftQty: 999 } })).status, 400);
@@ -103,7 +104,8 @@ const ok = (r, label) => {
     assert.equal(o.status, 'paid');
     assert.equal(o.amountCents, 1500);
     assert.match(o.pickup.code, /^[A-Z0-9]{6}$/);
-    assert.equal((await anon('/api/state')).data.available, 2, 'pool went up by 2, once');
+    assert.equal(ok(await owner('/api/admin/overview'), 'overview').pool.available, 2, 'pool went up by 2, once');
+    assert.equal(ok(await anon('/api/state'), 'state').poolWaiting, true);
     console.log('ok  online order with pickup code');
 
     // Free claim: an email is needed; one open code per phone
@@ -114,7 +116,7 @@ const ok = (r, label) => {
     const c2 = ok(await phone('/api/claim', { method: 'POST', body: { email: 'sara@example.com' } }), 'claim again');
     assert.equal(c2.existing, true);
     assert.equal(c2.voucher.code, c1.voucher.code);
-    assert.equal((await anon('/api/state')).data.available, 1, 'one held');
+    assert.equal(ok(await owner('/api/admin/overview'), 'overview').pool.available, 1, 'one held');
     console.log('ok  free claim');
 
     // Register: redeem free + pickup, cash sale
@@ -656,6 +658,13 @@ const ok = (r, label) => {
     const mo = ok(await owner2('/api/admin/money'), 'money');
     assert.equal(mo.sold.offers.cents, 200 + 200 + 150 + 300 + 150, 'offers given on the today tab');
     ok(await owner2(`/api/admin/offers/${drinkDeal}`, { method: 'DELETE' }), 'remove an offer');
+    // Cash received and change; the public page never sees the pool count.
+    assert.equal((await sam2('/api/register/cash', { method: 'POST', body: { selfQty: 1, giftQty: 0, cashCents: P - 1 } })).status, 400, 'not enough cash is refused');
+    r = await cash({ selfQty: 1, cashCents: 2000 });
+    assert.equal(r.changeCents, 2000 - P, 'change to give back');
+    const pub = ok(await anon('/api/state'), 'public state');
+    assert.equal(pub.available, undefined, 'no pool count on public pages');
+    assert.equal(typeof pub.poolWaiting, 'boolean');
     console.log('ok  offers: free drinks, patty price, best one, pool patties, on and off');
   }
 

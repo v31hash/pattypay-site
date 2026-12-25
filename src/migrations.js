@@ -364,6 +364,14 @@ const STEPS = [
       `ALTER TABLE order_drinks ADD COLUMN free_qty INT NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    name: '011_cash_received',
+    sql: [
+      // What the customer handed over for a cash sale (optional), so the
+      // receipt shows the change given.
+      `ALTER TABLE orders ADD COLUMN cash_cents INT NULL`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

@@ -68,7 +68,19 @@
     };
   }
 
-  const api = { evaluate };
+  /* ---------- DESCRIBE ---------- */
+  // An offer in a few words, for the "today's offers" lists. money(cents)
+  // is the page's own formatter. forYou: the order page says "for you".
+  function describe(o, money, forYou) {
+    const who = forYou ? ' for you' : '';
+    if (o.kind === 'price') {
+      return `${o.patties} patties${who} for ${money(o.priceCents)}${o.repeat ? `, for every ${o.patties}` : ''}`;
+    }
+    const drinks = o.freeQty === 1 ? 'a free drink' : `${o.freeQty} free drinks`;
+    return `buy ${o.patties}${who}, get ${drinks}${o.repeat ? `, for every ${o.patties}` : ''}`;
+  }
+
+  const api = { evaluate, describe };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PPOffers = api;
 })(this);

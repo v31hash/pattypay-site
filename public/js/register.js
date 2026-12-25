@@ -27,7 +27,7 @@
     if (state) renderDrinks(state);
     updateCash();
   };
-  const cashSelf = stepper($('#cashSelf'), { min: 0, max: 50, value: 1, onChange: changed });
+  const cashSelf = stepper($('#cashSelf'), { min: 0, max: 50, value: 0, onChange: changed });
   const cashGift = stepper($('#cashGift'), { min: 0, max: 50, value: 0, onChange: changed });
 
   const chosen = () => (state ? state.drinks.filter((d) => cashDrinks.get(d.id) > 0).map((d) => ({ ...d, qty: cashDrinks.get(d.id) })) : []);
@@ -99,10 +99,48 @@
     const what = saleWhat(cashSelf.value, cashGift.value, drinks);
     $('#cashSummary').textContent = what ? `${what}${d.offer ? ` · offer: ${d.offer.name} −${money(d.savingCents, state.currency)}` : ''}` : 'add a patty or a drink';
     $('#cashTotal').textContent = money(total, state.currency);
+    $('#cashTotal').dataset.cents = String(total);
     const email = payBy === 'cash' ? $('#cashEmail').value.trim() : '';
-    $('#cashGo').disabled = (n < 1 && !drinks.length) || (email !== '' && !EMAIL_OK.test(email));
+    const empty = n < 1 && !drinks.length;
+    const c = renderChange(total, empty);
+    $('#cashGo').disabled = empty || (email !== '' && !EMAIL_OK.test(email)) || (payBy === 'cash' && c.short);
+    if (payBy === 'cash') $('#cashGo').textContent = c.change !== null && c.change > 0 ? `record cash sale · give ${money(c.change, state.currency)} back` : 'record cash sale';
   }
   $('#cashEmail').addEventListener('input', updateCash);
+
+  /* ---------- CASH-RECEIVED ---------- */
+  // Optional: what they hand over, and the change to give back.
+  const cashCents = () => {
+    const v = $('#cashIn').value.trim();
+    if (!v) return null;
+    const n = Math.round(parseFloat(v.replace(/[^0-9.]/g, '')) * 100);
+    return Number.isFinite(n) ? n : null;
+  };
+  function renderChange(total, empty) {
+    const box = $('#cashChange');
+    const got = cashCents();
+    if (got === null || empty) {
+      box.className = 'cash-change none';
+      box.textContent = 'type what they hand you to see the change';
+      return { change: null, short: false };
+    }
+    if (got < total) {
+      box.className = 'cash-change short';
+      box.textContent = `not enough: ${money(total - got, state.currency)} short`;
+      return { change: null, short: true };
+    }
+    box.className = 'cash-change ok';
+    box.replaceChildren(el('span', { text: got === total ? 'exact: no change' : 'give back' }), el('b', { text: got === total ? '' : money(got - total, state.currency) }));
+    return { change: got - total, short: false };
+  }
+  $('#cashIn').addEventListener('input', updateCash);
+  for (const b of document.querySelectorAll('#cashQuick [data-cash]')) {
+    b.addEventListener('click', () => {
+      const total = Number(($('#cashTotal').dataset.cents) || 0);
+      $('#cashIn').value = b.dataset.cash === 'exact' ? (total / 100).toFixed(2) : (Number(b.dataset.cash) / 100).toFixed(2);
+      updateCash();
+    });
+  }
 
   /* ---------- PAY-BY ---------- */
   // Cash or scan QR. The receipt email box is for cash only: for a card,
@@ -115,6 +153,7 @@
       b.setAttribute('aria-pressed', String(on));
     }
     $('#receiptEmail').classList.toggle('hidden', !(state && state.canEmail) || payBy !== 'cash');
+    $('#cashReceived').classList.toggle('hidden', payBy !== 'cash');
     $('#cardNote').classList.toggle('hidden', payBy !== 'card');
     $('#tapNote').classList.toggle('hidden', payBy !== 'tap');
     $('#cashGo').textContent = { card: 'show QR code', tap: 'start tap to pay' }[payBy] || 'record cash sale';
@@ -123,10 +162,11 @@
   for (const b of document.querySelectorAll('.pay-option')) b.addEventListener('click', () => setPayBy(b.dataset.pay));
 
   function resetSale() {
-    cashSelf.set(1);
+    cashSelf.set(0);
     cashGift.set(0);
     cashDrinks.clear();
     $('#cashEmail').value = '';
+    $('#cashIn').value = '';
     if (state) renderDrinks(state);
     setPayBy('cash');
   }
@@ -186,8 +226,18 @@
   }
 
   /* ---------- SCREEN ---------- */
+  // Every offer that's on, by name, at the top of the sale card.
+  function renderOffersList(s) {
+    const list = s.offers || [];
+    $('#regOffers').classList.toggle('hidden', !list.length);
+    $('#regOffersList').replaceChildren(
+      ...list.map((o) => el('li', {}, el('b', { text: o.name }), `: ${PPOffers.describe(o, (c) => money(c, s.currency), false)}`)),
+    );
+  }
+
   function render(s) {
     state = s;
+    renderOffersList(s);
     $('#payPick').classList.toggle('hidden', !s.canScanToPay);
     if (!s.canScanToPay && payBy === 'card') payBy = 'cash';
     $('#receiptEmail').classList.toggle('hidden', !s.canEmail || payBy !== 'cash');
@@ -261,11 +311,13 @@
     const lines = [`${selfQty} for the customer, ${giftQty} for the pool.`, ...drinks.map((d) => `${d.qty} ${drinkName(d)}`)];
     if (offer.offer) lines.push(`offer: ${offer.offer.name} −${money(offer.savingCents, state.currency)}`);
     if (email) lines.push(`receipt to ${email}`);
+    const got = cashCents();
+    if (got !== null) lines.push(`cash received ${money(got, state.currency)} · change ${money(got - total, state.currency)}`);
     if (!confirm(`Record a cash sale of ${money(total, state.currency)}?\n${lines.join('\n')}`)) return;
     try {
       const r = await api('/api/register/cash', {
         method: 'POST',
-        body: { selfQty, giftQty, email, drinks: drinks.map((d) => ({ id: d.id, qty: d.qty })) },
+        body: { selfQty, giftQty, email, drinks: drinks.map((d) => ({ id: d.id, qty: d.qty })), cashCents: got },
       });
       showLastSale({ ...r, title: 'cash sale recorded' });
       resetSale();
@@ -281,7 +333,7 @@
   function showLastSale(r) {
     $('#lsTitle').textContent = r.title;
     $('#lsNo').textContent = r.receipt;
-    $('#lsWhat').textContent = `${money(r.amountCents, state.currency)} · ${r.lines.join(' + ')}`;
+    $('#lsWhat').textContent = `${money(r.amountCents, state.currency)} · ${r.lines.join(' + ')}${r.changeCents ? ` · change ${money(r.changeCents, state.currency)}` : ''}`;
     $('#lsEmail').textContent = r.card
       ? 'paid by card. stripe emails their receipt.'
       : !r.email

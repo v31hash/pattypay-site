@@ -43,7 +43,7 @@
 
   /* ---------- STATE ---------- */
   function canClaim(s) {
-    return s.boothOpen && s.available > 0 && !s.pattySoldOut && emailLooksRight();
+    return s.boothOpen && s.poolWaiting && !s.pattySoldOut && emailLooksRight();
   }
 
   function renderState(s) {
@@ -57,7 +57,7 @@
     $('#closed').classList.toggle('hidden', s.boothOpen);
     const soldOut = Boolean(s.pattySoldOut);
     // Only whether patties are waiting is shown, never how many.
-    const waiting = s.boothOpen && s.available > 0 && !soldOut;
+    const waiting = s.boothOpen && s.poolWaiting && !soldOut;
     $('#waitingLine').classList.toggle('hidden', !waiting);
     $('#empty').classList.toggle('hidden', !s.boothOpen || waiting);
     $('#emptyTitle').textContent = soldOut ? 'the booth has sold out of patties for now.' : "every patty's been claimed for now.";

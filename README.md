@@ -13,7 +13,7 @@ cPanel with a MySQL database: no Docker, no Redis, no websockets.
 | --- | --- | --- |
 | Sarah, online | Picks 1 for her + 2 for the pool, pays $15 on Stripe. Gets pickup code `M4TXQ2`. | +2 |
 | Cashier | Types `M4TXQ2`, hands Sarah her patty. | no change |
-| Ahmed, in person | Pays $10 cash: 1 for him, 1 for the pool. Cashier taps **record cash sale**. | +1 |
+| Ahmed, in person | Hands over $20 for 1 for him, 1 for the pool. Cashier types $20 in **cash received** (optional), the register shows **give back $10.00**, cashier taps **record cash sale**. The receipt shows the cash and the change. | +1 |
 | Sam, in person, tap | Cashier rings up 1 for him and picks **tap to pay**: the register shows `R-1046`. The cashier enters $5.00 in the Stripe Terminal app with the note `R-1046`; Sam taps his card. The register flips to paid when Stripe reports it. | no change |
 | Lina, in person, by card | Cashier rings up 1 for her + 1 for the pool, picks **scan QR**, taps **show QR code**. Lina scans it and pays on her own phone. The register flips to paid; her phone shows "show this to the cashier" with the receipt number. | +1 |
 | Mike, needs one | Opens `/free`, types his email, taps the button, gets code `K7QP` (good for 15 minutes). | 1 held |
@@ -156,6 +156,7 @@ event; at the register, online, or both; on or off. Rules:
 - Only patties the customer takes count. **Patties for the pool never do.**
 - **One offer per sale**: if more than one fits, the one that saves the most.
 - A free drink is **optional**: the sale goes through without one.
+- Every offer that's on is listed by name on the order page and the register (v1.9.3).
 - The register and the order page show the offer as the sale is put together (and
   tag the drinks that are free); the server works the price out again from its own
   prices (`public/js/offers-calc.js` runs in both places, so they agree).

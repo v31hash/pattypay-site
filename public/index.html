@@ -24,15 +24,13 @@
         </div>
         <p>grab a patty for yourself, add one for someone you'll never meet, or both. gifted patties wait, warm, for the next person.</p>
 
-        <div class="grid2">
-          <div class="stat"><b data-bind="giftedToday">0</b><span>gifted today</span></div>
-          <div class="stat amber"><b data-bind="available">0</b><span>waiting in the pool</span></div>
-        </div>
+        <div class="stat"><b data-bind="giftedToday">0</b><span>gifted today</span></div>
 
         <!-- OFFERS: what's on today -->
         <div class="offers-banner hidden" id="offersBanner">
           <b>today's offers</b>
-          <span id="offersList"></span>
+          <ul class="offers-list" id="offersList"></ul>
+          <span class="small">one offer per order: you get the one that saves you the most. patties for the pool don't count.</span>
         </div>
 
         <div class="card stack" id="orderBox">

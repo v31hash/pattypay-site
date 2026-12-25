@@ -40,7 +40,8 @@ router.get('/state', async (req, res) => {
     priceCents: s.priceCents,
     currency: config.currency,
     boothOpen: s.boothOpen,
-    available: numbers.available,
+    // Only whether free patties are waiting, never how many.
+    poolWaiting: numbers.available > 0,
     giftedToday: today.gifted,
     onlinePayments: await onlineMode(s),
     maxSelfQty: s.maxSelfQty,

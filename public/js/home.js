@@ -20,7 +20,7 @@
     update();
   };
   const self = stepper($('#selfStep'), { min: 0, max: 10, value: 0, onChange: changed });
-  const gift = stepper($('#giftStep'), { min: 0, max: 20, value: 1, onChange: changed });
+  const gift = stepper($('#giftStep'), { min: 0, max: 20, value: 0, onChange: changed });
 
   const chosenDrinks = () => (state ? state.drinks.filter((d) => drinkQty.get(d.id) > 0).map((d) => ({ ...d, qty: drinkQty.get(d.id) })) : []);
 
@@ -39,14 +39,13 @@
     return new Set(Object.keys(d.free).map(Number));
   }
   const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // Every offer that's on, by name.
   function renderBanner(s) {
-    const items = (s.offers || []).map((o) =>
-      o.kind === 'price'
-        ? `${o.patties} for ${money(o.priceCents, s.currency)}${o.repeat ? ` (for every ${o.patties})` : ''}`
-        : `buy ${o.patties} for you: ${o.freeQty === 1 ? 'a free drink' : `${o.freeQty} free drinks`}`,
+    const list = s.offers || [];
+    $('#offersBanner').classList.toggle('hidden', !list.length);
+    $('#offersList').replaceChildren(
+      ...list.map((o) => el('li', {}, el('b', { text: o.name }), `: ${PPOffers.describe(o, (c) => money(c, s.currency), true)}`)),
     );
-    $('#offersBanner').classList.toggle('hidden', !items.length);
-    $('#offersList').textContent = items.join(' · ');
   }
   function renderOffer(d) {
     const box = $('#offerBox');
