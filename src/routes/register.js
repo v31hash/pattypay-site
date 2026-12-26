@@ -9,7 +9,8 @@ const config = require('../config');
 const { getSettings } = require('../lib/settings');
 const { HttpError, rateLimit, int, cleanEmail, maskEmail } = require('../lib/util');
 const { requireRole } = require('../lib/sessions');
-const { PERMS } = require('../services/accounts');
+const { PERMS, canEditMenu } = require('../services/accounts');
+const money = require('../services/money');
 const pool = require('../services/pool');
 const stock = require('../services/stock');
 const receipts = require('../services/receipts');
@@ -25,6 +26,13 @@ router.use(requireRole(...PERMS.register));
 const perUser = (req) => `u${req.user.id}`;
 
 /* ---------- STATE ---------- */
+// The break-even box at the top of the register.
+router.get('/break-even', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const withMoney = canEditMenu(req.user);
+  res.json({ ...(await money.registerBreakEven(withMoney)), withMoney });
+});
+
 router.get('/state', async (req, res) => {
   const s = await getSettings();
   const [numbers, today, vouchers, activity, drinks, patty] = await Promise.all([

@@ -3452,3 +3452,53 @@ body.chilli .powered .mark-white {
 .receipt-diff-note {
   color: var(--ink);
 }
+
+/* ------------------------------------------------------------
+   REGISTER-BREAK-EVEN
+   The break-even box under the register's header: the event on
+   today, else today. Cashiers see no dollar amounts.
+   ------------------------------------------------------------ */
+.reg-be {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  background: #2e241d;
+  border: 3px solid var(--cream);
+  border-radius: 16px;
+}
+
+.reg-be.tappable {
+  cursor: pointer;
+}
+
+.reg-be.tappable:hover {
+  border-color: var(--amber);
+}
+
+.reg-be-title {
+  font: 700 1.05rem var(--display);
+}
+
+.reg-be .be-bar {
+  height: 22px;
+  background: #4a3b30;
+  border-color: var(--cream);
+}
+
+.reg-be .be-line {
+  background: var(--cream);
+}
+
+.reg-be .be-text {
+  font-size: 1.05rem;
+}
+
+.reg-be .be-text.short {
+  color: var(--amber);
+}
+
+.reg-be .be-text.ok {
+  color: #7fd3a4;
+}

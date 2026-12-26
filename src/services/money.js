@@ -240,13 +240,16 @@ async function periodOf(view, today) {
 }
 
 /* ---------- SUMMARY ---------- */
-async function summary(view) {
+// quick: don't wait for Stripe's card fees (the register asks often; it
+// uses the fees already read).
+async function summary(view, { quick = false } = {}) {
   const today = localYmd();
   const p = await periodOf(view, today);
   const fromUtc = startUtcOf(p.from);
   const toUtc = startUtcOf(addDays(p.to, 1));
   // Fees are read from Stripe in the background; wait a moment for them.
-  await Promise.race([stripe.fillFees().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  if (quick) stripe.fillFees().catch(() => {});
+  else await Promise.race([stripe.fillFees().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
 
   const [orders, refunds, outRows, costLogs, drinkRows, ledgerRows, [pool], s, costs, events, stockCost, sw] = await Promise.all([
     query(
@@ -422,4 +425,36 @@ async function summary(view) {
   };
 }
 
-module.exports = { listEvents, saveEvent, deleteEvent, listCosts, saveCost, deleteCost, summary, shareOn, HOW };
+/* ---------- REGISTER ---------- */
+// The break-even box on the register: the event on today, if there is
+// one, else today. Dollar amounts only for those who see the money
+// numbers; cashiers get the bar and the patties to go.
+async function registerBreakEven(withMoney) {
+  const today = localYmd();
+  const [ev] = await query('SELECT id FROM events WHERE first_day <= ? AND last_day >= ? ORDER BY first_day LIMIT 1', [today, today]);
+  const d = await summary(ev ? `event:${ev.id}` : 'today', { quick: true });
+  const top = Math.max(d.takenInCents, d.toCoverCents);
+  const pctOf = (c) => (top > 0 ? Math.min(100, Math.round((c / top) * 1000) / 10) : 0);
+  const out = {
+    kind: d.kind,
+    label: d.kind === 'event' ? `${d.event.name} · ${d.event.when}` : 'today',
+    empty: !d.takenInCents && !d.toCoverCents,
+    fillPct: pctOf(d.takenInCents),
+    linePct: top > 0 ? pctOf(d.toCoverCents) : 100,
+    reached: d.breakEven.reached,
+    atLabel: d.breakEven.atLabel,
+    pattiesToGo: d.breakEven.pattiesToGo,
+    daysLeft: d.kind === 'event' ? Math.max(0, d.event.days - d.dayN) : 0,
+  };
+  if (withMoney) {
+    Object.assign(out, {
+      takenInCents: d.takenInCents,
+      toCoverCents: d.toCoverCents,
+      shortCents: d.breakEven.shortCents,
+      pastCents: d.breakEven.pastCents,
+    });
+  }
+  return out;
+}
+
+module.exports = { listEvents, saveEvent, deleteEvent, listCosts, saveCost, deleteCost, summary, registerBreakEven, shareOn, HOW };

@@ -646,6 +646,22 @@ const ok = (r, label) => {
     assert.equal(m.otherCents, 15000 + 12000 + Math.round(31000 / dim) + 4000, "today's share of each cost");
     assert.ok(m.switch.some((x) => x.key === `event:${ev}`), 'the event is on the switch');
     const me2 = ok(await owner2(`/api/admin/money?view=event:${ev}`), 'event view');
+    // The register's break-even box: the event on today; dollars only for the owner
+    const rbOwner = ok(await owner2('/api/register/break-even'), 'register break even');
+    assert.equal(rbOwner.kind, 'event');
+    assert.match(rbOwner.label, /Winter Market/);
+    assert.equal(rbOwner.withMoney, true);
+    assert.equal(rbOwner.toCoverCents, me2.toCoverCents, 'same numbers as the event view');
+    assert.equal(rbOwner.daysLeft, 2);
+    ok(await owner2('/api/admin/users', { method: 'POST', body: person('cashier', 'Bea', 'Even', 'beaeven', 'cashier-pass-9') }), 'add cashier');
+    const bea = client();
+    ok(await bea('/api/auth/login', { method: 'POST', body: { username: 'beaeven', password: 'cashier-pass-9' } }), 'cashier login');
+    const rbCashier = ok(await bea('/api/register/break-even'), 'register break even, cashier');
+    assert.equal(rbCashier.withMoney, false);
+    assert.equal(rbCashier.kind, 'event');
+    for (const k of ['takenInCents', 'toCoverCents', 'shortCents', 'pastCents']) assert.equal(rbCashier[k], undefined, `no ${k} for cashiers`);
+    assert.equal(typeof rbCashier.fillPct, 'number');
+    assert.equal(rbCashier.pattiesToGo, rbOwner.pattiesToGo);
     assert.equal(me2.kind, 'event');
     assert.equal(me2.dayN, 1);
     assert.equal(me2.otherCents, m.otherCents);

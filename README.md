@@ -163,6 +163,7 @@ event; at the register, online, or both; on or off. Rules:
 - **One offer per sale**: if more than one fits, the one that saves the most.
 - A free drink is **optional**: the sale goes through without one.
 - Every offer that's on is listed by name on the order page and the register (v1.9.3).
+- The register shows **break even** under its header: the event on today (else today). The owner and the menu & stock privilege see the dollars and can tap through to the today tab; cashiers see the bar and the patties to go (v1.9.8).
 - The register and the order page show the offer as the sale is put together (and
   tag the drinks that are free); the server works the price out again from its own
   prices (`public/js/offers-calc.js` runs in both places, so they agree).

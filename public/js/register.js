@@ -235,8 +235,58 @@
     );
   }
 
+  /* ---------- BREAK-EVEN ---------- */
+  // The box under the header: asked for every 20 seconds at most, with the
+  // register's own refresh. Cashiers get no dollar amounts from the server.
+  let beAt = 0;
+  async function loadBreakEven(force) {
+    if (!force && Date.now() - beAt < 20000) return;
+    beAt = Date.now();
+    try {
+      renderBreakEven(await api('/api/register/break-even'));
+    } catch {
+      /* leave the last one showing */
+    }
+  }
+  function renderBreakEven(b) {
+    const box = $('#regBe');
+    box.classList.remove('hidden');
+    box.classList.toggle('tappable', b.withMoney);
+    box.title = b.withMoney ? 'open the today tab for the full breakdown' : '';
+    $('#regBeLabel').textContent = b.label;
+    $('#regBeFill').style.width = `${b.fillPct}%`;
+    $('#regBeFill').classList.toggle('short', !b.reached);
+    $('#regBeLine').style.left = `${b.linePct}%`;
+    $('#regBeNums').classList.toggle('hidden', !b.withMoney);
+    if (b.withMoney) {
+      $('#regBeTaken').textContent = money(b.takenInCents, state ? state.currency : undefined);
+      $('#regBeCover').textContent = money(b.toCoverCents, state ? state.currency : undefined);
+    }
+    const days = b.daysLeft > 0 ? `, with ${plural(b.daysLeft, 'day', 'days')} left` : '';
+    let text;
+    if (b.empty) text = 'nothing to cover yet.';
+    else if (b.reached) {
+      text = 'broke even';
+      if (b.withMoney && b.atLabel) text += `${b.kind === 'today' ? ' at' : ' on'} ${b.atLabel}`;
+      text += ' ✓';
+      if (b.withMoney) text += `  ${money(b.pastCents, state ? state.currency : undefined)} past it`;
+    } else if (b.withMoney) {
+      text = `${money(b.shortCents, state ? state.currency : undefined)} to go`;
+      if (b.pattiesToGo) text += ` · about ${plural(b.pattiesToGo, 'more patty', 'more patties')}`;
+      text += days;
+    } else {
+      text = b.pattiesToGo ? `about ${plural(b.pattiesToGo, 'more patty', 'more patties')} to go${days}` : `not there yet${days}`;
+    }
+    $('#regBeText').textContent = text;
+    $('#regBeText').className = `be-text ${b.reached ? 'ok' : 'short'}`;
+  }
+  $('#regBe').addEventListener('click', () => {
+    if ($('#regBe').classList.contains('tappable')) location.href = '/admin';
+  });
+
   function render(s) {
     state = s;
+    loadBreakEven(false);
     renderOffersList(s);
     $('#payPick').classList.toggle('hidden', !s.canScanToPay);
     if (!s.canScanToPay && payBy === 'card') payBy = 'cash';

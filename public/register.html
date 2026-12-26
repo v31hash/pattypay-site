@@ -16,6 +16,23 @@
       <span class="row"><span class="live off" data-live>live</span><span class="small muted" id="who"></span></span>
     </header>
 
+    <!-- BREAK-EVEN: the event on today, else today. dollars only for the owner and the menu & stock privilege -->
+    <section class="reg-be hidden" id="regBe">
+      <div class="row between">
+        <b class="reg-be-title">break even</b>
+        <span class="small muted" id="regBeLabel"></span>
+      </div>
+      <div class="be-bar" aria-hidden="true">
+        <div class="be-fill" id="regBeFill"></div>
+        <div class="be-line" id="regBeLine"></div>
+      </div>
+      <div class="row between small hidden" id="regBeNums">
+        <span>taken in <b id="regBeTaken">$0.00</b></span>
+        <span>costs to cover <b id="regBeCover">$0.00</b></span>
+      </div>
+      <p class="be-text" id="regBeText" role="status"></p>
+    </section>
+
     <!-- Register -->
     <div id="app" class="register hidden">
       <section class="stack">
