@@ -50,7 +50,11 @@ asks Stripe every few seconds), it's matched to the sale: first by the receipt n
 the note with the same amount, then, with no note or a typo, by being the only waiting tap
 sale with exactly that amount from the 15 minutes before. A different amount never
 matches by itself. Anything that doesn't match goes to **tap payments to check** on the
-receipts tab, where the owner or an admin links it to its sale or sets it aside. After 5
+receipts tab, where the owner or an admin links it to its sale or sets it aside. The note
+can be `R-1160`, `R1160` or just `1160`. When the amount is different (the cashier typed
+the wrong amount in the Stripe app), **confirm anyway** puts the payment on its sale after
+a check: the sale's total becomes what Stripe took, and the receipt shows the difference
+("card paid $0.75 less than the sale"), why, and who confirmed it (v1.9.5). After 5
 minutes the register asks whether to keep waiting; a cancelled tap sale keeps its receipt
 number and shows as cancelled, so the numbers never skip. Each cashier needs their own
 Stripe login (Stripe's Terminal Operator role takes payments without refunds or dashboard

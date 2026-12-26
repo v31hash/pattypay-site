@@ -113,7 +113,13 @@
           el('td', { text: dateTime(r.paidAt) }),
           el('td', { text: r.channel === 'online' ? 'online' : `${HOW[r.channel] || r.channel}${r.cashier ? ` · ${r.cashier.split(' ')[0]}` : ''}` }),
           el('td', { text: r.what }),
-          el('td', {}, el('b', { text: money(r.amountCents, d.currency) }), STATUS_PILL[r.status] ? el('span', { class: `pill ${STATUS_PILL[r.status][0]}`, text: STATUS_PILL[r.status][1] }) : null),
+          el(
+            'td',
+            {},
+            el('b', { text: money(r.amountCents, d.currency) }),
+            STATUS_PILL[r.status] ? el('span', { class: `pill ${STATUS_PILL[r.status][0]}`, text: STATUS_PILL[r.status][1] }) : null,
+            r.tapDiffCents ? el('span', { class: 'pill wait', text: `${money(Math.abs(r.tapDiffCents), d.currency)} ${r.tapDiffCents < 0 ? 'short' : 'over'}` }) : null,
+          ),
           el('td', {}, ...giftPills(r)),
           el('td', {}, el('button', { type: 'button', class: 'btn small', text: open ? 'close' : 'view', onclick: () => toggleReceipt(r.no) })),
         ),
@@ -138,20 +144,37 @@
   }
 
   function tapRow(p, d) {
+    const cur = d.currency;
     const sales = p.sales;
+    const sale = () => sales.find((x) => x.id === (pick ? pick.value : '')) || null;
+    const saleText = (s) =>
+      `R-${s.receiptNo} · ${money(s.amountCents, cur)} · ${s.what || 'nothing'} · ${s.cashier ? `${s.cashier.split(' ')[0]} · ` : ''}${time(s.at)} · ${s.status}`;
     const pick = sales.length
-      ? el(
-          'select',
-          { class: 'tap-pick', 'aria-label': 'which sale' },
-          ...sales.map((s) => el('option', { value: s.id, text: `R-${s.receiptNo} · ${s.status} · ${time(s.at)}${s.cashier ? ` · ${s.cashier.split(' ')[0]}` : ''}` })),
-        )
+      ? el('select', { class: 'tap-pick', 'aria-label': 'which sale' }, ...sales.map((s) => el('option', { value: s.id, text: saleText(s) })))
       : null;
-    const why =
-      sales.length > 1
-        ? `${p.note ? '' : 'no note, and '}more than one ${money(p.amountCents, d.currency)} tap sale was around then. ask the cashier which customer it was.`
-        : !p.note
-          ? 'no note.'
-          : '';
+
+    // The difference with the sale picked, and the button that fits it.
+    const diffTag = el('span', { class: 'tap-diff hidden' });
+    const go = el('button', { type: 'button', class: 'btn small' });
+    const ask = el('div', { class: 'tap-confirm hidden' });
+    const intro = el('span');
+    function refresh() {
+      const s = sale();
+      ask.classList.add('hidden');
+      if (!s) return;
+      const diff = p.amountCents - s.amountCents;
+      diffTag.classList.toggle('hidden', !diff);
+      diffTag.className = `tap-diff ${diff < 0 ? 'less' : 'more'}${diff ? '' : ' hidden'}`;
+      diffTag.textContent = diff ? `card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale` : '';
+      go.textContent = diff ? 'confirm anyway' : 'link';
+      go.classList.toggle('ink', !!diff);
+      if (s.named && diff) intro.textContent = `the note names R-${s.receiptNo}, but the amounts are different:`;
+      else if (s.named) intro.textContent = `the note names R-${s.receiptNo}:`;
+      else if (sales.length === 1) intro.textContent = p.note ? `the note doesn't name a waiting sale. closest sale:` : 'no note. closest sale:';
+      else intro.textContent = `${p.note ? "the note doesn't name a waiting sale" : 'no note'}. pick the sale it was for (closest first, any amount):`;
+    }
+    if (pick) pick.addEventListener('change', refresh);
+
     const act = async (path, body, done) => {
       try {
         await api(`/api/admin/tap-payments/${encodeURIComponent(p.id)}/${path}`, { method: 'POST', body });
@@ -161,38 +184,80 @@
         toast(err.message, 'bad');
       }
     };
-    return el(
+
+    // Same amount: a quick yes. Different amount: the check, with a reason.
+    go.addEventListener('click', () => {
+      const s = sale();
+      if (!s) return;
+      const diff = p.amountCents - s.amountCents;
+      if (!diff) {
+        if (!confirm(`Put this ${money(p.amountCents, cur)} payment on R-${s.receiptNo}?\nIt becomes paid: its gifts go into the pool and its patties and drinks come off stock.`)) return;
+        act('link', { orderId: s.id }, `linked to R-${s.receiptNo}`);
+        return;
+      }
+      const why = el('input', { class: 'tap-why', maxlength: '160', placeholder: 'e.g. cashier typed $18.00 in the stripe app' });
+      const yes = el('button', { type: 'button', class: 'btn small ink', text: `yes, confirm R-${s.receiptNo} at ${money(p.amountCents, cur)}` });
+      yes.addEventListener('click', () => act('link', { orderId: s.id, anyway: true, why: why.value }, `confirmed R-${s.receiptNo} at ${money(p.amountCents, cur)}`));
+      const no = el('button', { type: 'button', class: 'btn small ghost', text: 'cancel', onclick: () => ask.classList.add('hidden') });
+      ask.replaceChildren(
+        el('b', { class: 'tap-confirm-title', text: `put this ${money(p.amountCents, cur)} stripe payment on R-${s.receiptNo}?` }),
+        el(
+          'ul',
+          {},
+          el('li', { text: `R-${s.receiptNo} becomes paid by card (tap)${p.stripeReceiptNo ? `, with stripe receipt #${p.stripeReceiptNo} saved on it` : ', with this stripe payment saved on it'}.` }),
+          el('li', { text: 'its gifts go into the pool, and its patties and drinks come off stock.' }),
+          el('li', { text: `money taken in counts ${money(p.amountCents, cur)}, what stripe actually took.` }),
+          el('li', { text: `the receipt shows the difference: card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale.` }),
+        ),
+        el('label', { class: 'small' }, el('b', { text: 'why the difference? ' }), el('span', { class: 'muted', text: '(optional, shows on the receipt)' })),
+        why,
+        el('div', { class: 'row' }, yes, no),
+      );
+      ask.classList.remove('hidden');
+      why.focus();
+    });
+
+    const stripeLine = el(
+      'span',
+      { class: 'tap-stripe' },
+      'stripe ',
+      p.stripeReceiptNo ? el('span', {}, 'receipt ', el('b', { class: 'mono', text: `#${p.stripeReceiptNo}` })) : el('span', {}, 'payment ', el('b', { class: 'mono', text: `…${p.id.slice(-8)}` })),
+      ` · succeeded ${time(p.paidAt)}`,
+    );
+    const noteText = p.note ? el('span', {}, el('span', { class: 'mono', text: p.note }), p.noteNames && !/r/i.test(p.note) ? el('span', { class: 'muted', text: ` (read as R-${p.noteNames})` }) : null) : 'none';
+
+    const row = el(
       'div',
       { class: 'tap-row' },
       el(
         'div',
         {},
-        el('b', { class: 'tap-amount', text: money(p.amountCents, d.currency) }),
+        el('b', { class: 'tap-amount', text: money(p.amountCents, cur) }),
         el('span', { class: 'small muted', text: `${dateTime(p.paidAt)}${p.card ? ` · ${p.card}` : ''} · tap` }),
-        el('span', { class: 'small muted' }, 'note: ', p.note ? el('span', { class: 'mono', text: p.note }) : 'none'),
+        el('span', { class: 'small muted' }, 'note: ', noteText),
+        stripeLine,
       ),
       el(
         'div',
-        { class: 'small' },
-        sales.length ? el('span', { text: `${sales.length === 1 ? 'closest sale' : 'sales it could be'}:` }) : el('span', { text: `no ${money(p.amountCents, d.currency)} tap sale near that time. if it wasn't a patty pay sale, set it aside.` }),
+        { class: 'small stack-tight' },
+        sales.length ? intro : el('span', { text: `no unpaid tap sale near that time. if it wasn't a patty pay sale, set it aside.` }),
         pick,
-        why ? el('span', { class: 'muted', text: why }) : null,
+        diffTag,
       ),
       d.canDecide
         ? el(
             'div',
             { class: 'stack tap-actions' },
-            pick ? el('button', { type: 'button', class: 'btn small', text: 'link', onclick: () => {
-              const s = sales.find((x) => x.id === pick.value);
-              if (!confirm(`Put this ${money(p.amountCents, d.currency)} payment on R-${s.receiptNo}?\nIt becomes paid: its gifts go into the pool and its patties and drinks come off stock.`)) return;
-              act('link', { orderId: pick.value }, `linked to R-${s.receiptNo}`);
-            } }) : null,
+            pick ? go : null,
             el('button', { type: 'button', class: 'btn small ghost', text: 'not a patty pay sale', onclick: () => {
-              if (confirm('Set this payment aside? It stays in Stripe; it just won\'t be on a receipt.')) act('ignore', {}, 'set aside');
+              if (confirm("Set this payment aside? It stays in Stripe; it just won't be on a receipt.")) act('ignore', {}, 'set aside');
             } }),
           )
         : el('span', { class: 'small muted', text: 'the owner or an admin links these.' }),
+      ask,
     );
+    refresh();
+    return row;
   }
 
   function giftPills(r) {
@@ -222,7 +287,11 @@
     } else if (r.channel !== 'cash') {
       const via = { booth: 'paid by card at the booth (scan to pay)', tap: 'paid by tap (stripe terminal app)' }[r.channel];
       meta.push(el('b', { text: via ? `${via}${r.cashier ? ` · ${r.cashier}` : ''}` : 'paid by card through stripe' }));
-      if (r.tapMatch) meta.push(el('span', { text: { note: 'matched by the receipt number in the note', amount: 'matched by the amount (no note)', manual: 'linked by hand on the receipts tab' }[r.tapMatch] }));
+      if (r.tapMatch) meta.push(el('span', { text: { note: 'matched by the receipt number in the note', amount: 'matched by the amount (no note)', manual: 'linked by hand on the receipts tab', confirmed: 'confirmed by hand with a different amount' }[r.tapMatch] }));
+      if (r.tapDiff) {
+        const who = r.tapDiff.by ? `confirmed by ${r.tapDiff.by}` : 'confirmed';
+        meta.push(el('span', { class: 'receipt-diff-note', text: `${who}${r.tapDiff.at ? `, ${dateTime(r.tapDiff.at)}` : ''}${r.tapDiff.note ? `: "${r.tapDiff.note}"` : ''}` }));
+      }
       meta.push(el('span', {}, 'stripe receipt number: ', r.stripe.receiptNo ? el('span', { class: 'mono', text: r.stripe.receiptNo }) : 'not given by stripe yet'));
       const link = r.stripe.url ? el('a', { href: r.stripe.url, target: '_blank', rel: 'noopener', text: "view stripe's receipt ↗" }) : null;
       meta.push(el('span', {}, link, link && r.email ? ' · ' : '', r.email ? `emailed by stripe to ${r.email}` : ''));
@@ -244,7 +313,7 @@
       el(
         'div',
         {},
-        ...r.lines.map((l) => el('div', { class: 'receipt-line' }, el('span', { text: l.label }), el('span', { text: money(l.cents, cur) }))),
+        ...r.lines.map((l) => el('div', { class: `receipt-line${l.diff ? ' diff' : ''}` }, el('span', { text: l.label }), el('span', { text: l.cents < 0 ? `−${money(-l.cents, cur)}` : money(l.cents, cur) }))),
         el('div', { class: 'receipt-line total' }, el('span', { text: 'total' }), el('span', { text: money(r.amountCents, cur) })),
         ...(r.cashCents !== null && r.cashCents !== undefined
           ? [

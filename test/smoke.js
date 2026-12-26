@@ -312,10 +312,41 @@ const ok = (r, label) => {
     assert.equal(chk.payments[0].sales[0].id, t4.id, 'the sale its note names comes first');
     ok(await owner(`/api/admin/tap-payments/${chk.payments[0].id}/link`, { method: 'POST', body: { orderId: t4.id } }), 'link late payment');
     assert.equal(ok(await owner(`/api/admin/receipts/${t4.receipt}`), 'receipt').status, 'paid');
+    // The note without the R still matches
+    const t6 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
+    assert.equal((await tapPay(t6.amountCents, t6.receipt.replace('R-', ''))).result, 'matched', 'note without the R');
+    assert.equal(ok(await cashier(`/api/register/tap/${t6.id}`), 'check').match, 'note');
+    // Confirm anyway: a different amount, put on its sale by hand
+    const t5 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 2, giftQty: 0 } }), 'start tap');
+    ok(await cashier(`/api/register/tap/${t5.id}/cancel`, { method: 'POST' }), 'cancel tap');
+    const no5 = Number(t5.receipt.replace('R-', ''));
+    assert.equal((await tapPay(t5.amountCents - 75, String(no5))).result, 'kept', 'different amount is kept');
+    chk = ok(await owner('/api/admin/tap-payments'), 'tap payments');
+    const p5 = chk.payments.find((p) => p.noteNames === no5);
+    assert.ok(p5, 'the note is read without the R');
+    assert.equal(p5.sales[0].id, t5.id, 'the sale it names comes first, whatever its amount');
+    assert.equal(p5.sales[0].named, true);
+    assert.equal(p5.sales[0].amountCents, t5.amountCents);
+    assert.match(p5.sales[0].what, /2 for the buyer/);
+    assert.equal((await owner(`/api/admin/tap-payments/${p5.id}/link`, { method: 'POST', body: { orderId: t5.id } })).status, 409, 'different amount needs confirm anyway');
+    assert.equal((await cashier(`/api/admin/tap-payments/${p5.id}/link`, { method: 'POST', body: { orderId: t5.id, anyway: true } })).status, 403, 'cashiers cannot confirm');
+    const c5 = ok(await owner(`/api/admin/tap-payments/${p5.id}/link`, { method: 'POST', body: { orderId: t5.id, anyway: true, why: 'typed it wrong' } }), 'confirm anyway');
+    assert.equal(c5.diffCents, -75);
+    const r5 = ok(await owner(`/api/admin/receipts/${t5.receipt}`), 'receipt');
+    assert.equal(r5.status, 'paid');
+    assert.equal(r5.amountCents, t5.amountCents - 75, 'total is what stripe took');
+    assert.equal(r5.tapDiff.cents, -75);
+    assert.equal(r5.tapDiff.note, 'typed it wrong');
+    assert.ok(r5.tapDiff.by, 'who confirmed it');
+    assert.equal(r5.lines.reduce((s, l) => s + l.cents, 0), r5.amountCents, 'lines add up to what was paid');
+    assert.ok(r5.lines.some((l) => l.diff && /less than the sale/.test(l.label)));
+    rl = ok(await owner(`/api/admin/receipts?q=${t5.receipt}`), 'receipts');
+    assert.equal(rl.receipts[0].tapDiffCents, -75);
+    assert.equal(ok(await owner('/api/admin/tap-payments'), 'tap payments').payments.some((p) => p.id === p5.id), false, 'off the list');
     rs = ok(await cashier('/api/register/state'), 'state');
     assert.ok(rs.activity.some((a) => a.type === 'sale' && a.channel === 'tap'), 'sold by tap in activity');
     assert.ok(rs.activity.some((a) => a.type === 'tapcancel'), 'tap cancel in activity');
-    console.log('ok  tap to pay: note, amount, to check, link, cancel');
+    console.log('ok  tap to pay: note, amount, to check, link, cancel, confirm anyway');
 
     // Paused cashier loses access at once
     const users = ok(await owner('/api/admin/team'), 'team').users;

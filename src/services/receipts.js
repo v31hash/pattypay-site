@@ -38,6 +38,9 @@ function lines(order, drinks, who = 'you') {
   for (const d of drinks) out.push({ label: `${d.qty} ${d.name}${d.freeQty ? ` (${d.freeQty} free)` : ''}`, cents: d.qty * d.priceCents });
   // The offer, as its own line: what was given free stays on the receipt.
   if (order.discount_cents) out.push({ label: `offer: ${order.offer_name}`, cents: -order.discount_cents, offer: true });
+  // A tap payment confirmed with a different amount: the gap, so the
+  // lines still add up to what was paid.
+  if (order.tap_diff_cents) out.push({ label: `card paid ${order.tap_diff_cents < 0 ? 'less' : 'more'} than the sale`, cents: order.tap_diff_cents, diff: true });
   return out;
 }
 
@@ -135,7 +138,7 @@ async function list(search = '') {
     args.push(n ? Number(n[1]) : -1, `%${q.replace(/[%_\\]/g, '')}%`, q, q.toUpperCase());
   }
   const rows = await query(
-    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents,
+    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents, o.tap_diff_cents,
             COALESCE(o.paid_at, o.created_at) AS paid_at,
             ${FULL_NAME_SQL('u')} AS cashier, ${GIFT_SQL}
        FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
@@ -154,6 +157,7 @@ async function list(search = '') {
       status: shownStatus(r),
       what: summary(r, await stock.orderDrinks(r.id)),
       amountCents: r.amount_cents,
+      tapDiffCents: r.tap_diff_cents || 0,
       giftQty: r.gift_qty,
       gifts: giftCounts(r),
     });
@@ -220,6 +224,9 @@ async function detail(no, { refreshStripe } = {}) {
     cashier: o.cashier || null,
     lines: lines(o, drinks, 'the buyer'),
     amountCents: o.amount_cents,
+    tapDiff: o.tap_diff_cents
+      ? { cents: o.tap_diff_cents, note: o.tap_diff_note || null, at: o.tap_confirmed_at, by: (await query(`SELECT ${FULL_NAME_SQL('u')} AS n FROM users u WHERE u.id = ?`, [o.tap_confirmed_by]))[0]?.n || null }
+      : null,
     cashCents: o.cash_cents ?? null,
     changeCents: o.cash_cents === null || o.cash_cents === undefined ? null : o.cash_cents - o.amount_cents,
     email: maskEmail(o.email),
@@ -231,4 +238,4 @@ async function detail(no, { refreshStripe } = {}) {
   };
 }
 
-module.exports = { receiptNo, lines, money, sendCashReceipt, sendFreeCode, list, detail };
+module.exports = { receiptNo, lines, summary, money, sendCashReceipt, sendFreeCode, list, detail };

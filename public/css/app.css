@@ -3380,3 +3380,75 @@ body.chilli .powered .mark-white {
   color: var(--ink);
   background: #ffffff;
 }
+
+/* ------------------------------------------------------------
+   TAP-CONFIRM
+   Tap payments to check: Stripe's line, the amount difference,
+   and the "confirm anyway" check.
+   ------------------------------------------------------------ */
+.tap-stripe {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 4px 9px;
+  font-size: 0.8rem;
+  color: #3d35c9;
+  background: #f3eeff;
+  border: 2px solid #635bff;
+  border-radius: 10px;
+}
+
+.tap-diff {
+  align-self: flex-start;
+  padding: 3px 9px;
+  font: 700 0.8rem var(--body);
+  border: 2px solid currentColor;
+  border-radius: 99px;
+}
+
+.tap-diff.less {
+  color: #b23a28;
+  background: #fdece8;
+}
+
+.tap-diff.more {
+  color: #1f5fa3;
+  background: #e8f0fb;
+}
+
+.tap-row .tap-confirm {
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--cream);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+}
+
+.tap-confirm-title {
+  font: 700 1.1rem var(--display);
+}
+
+.tap-confirm ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.tap-why {
+  max-width: 520px;
+  min-height: 44px;
+  padding: 0 12px;
+  font: 0.95rem var(--body);
+  border: var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.receipt-line.diff {
+  color: #b23a28;
+}
+
+.receipt-diff-note {
+  color: var(--ink);
+}

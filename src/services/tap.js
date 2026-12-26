@@ -10,11 +10,14 @@
 //      amount, started in the 15 minutes before the payment.
 // Anything else is kept in tap_payments for the owner or an admin to link
 // or set aside, so no payment is ever lost track of. A different amount
-// never matches by itself.
+// never matches by itself: the owner or an admin can "confirm anyway",
+// which puts the payment on the sale and records the difference.
 const config = require('../config');
 const { query } = require('../db');
 const { HttpError } = require('../lib/util');
 const { markOrderPaid } = require('./pool');
+const stock = require('./stock');
+const receipts = require('./receipts');
 
 const MATCH_MINUTES = 15;
 const TAP_TYPES = ['card_present', 'interac_present'];
@@ -25,8 +28,9 @@ function noteOf(pi) {
   const parts = [pi.description, ...Object.values(pi.metadata || {})].filter((v) => typeof v === 'string' && v.trim());
   return parts.join(' · ').slice(0, 255) || null;
 }
+// "R-1160", "R1160" or just "1160" (cashiers often leave the R out).
 function receiptIn(note) {
-  const m = /\bR\s*-?\s*(\d{4,9})\b/i.exec(note || '');
+  const m = /\bR\s*-?\s*(\d{4,9})\b/i.exec(note || '') || /\b(\d{4,9})\b/.exec(note || '');
   return m ? Number(m[1]) : null;
 }
 
@@ -88,48 +92,81 @@ async function handlePayment(pi) {
 
 /* ---------- TAP-PAYMENTS-TO-CHECK ---------- */
 
-// Open payments, each with the sales it could belong to: tap sales with
-// the same amount from an hour either side (waiting or cancelled), the
-// one its note names first.
+// Open payments, each with the sales it could belong to: the unpaid tap
+// sale its note names (any amount, any time), then unpaid tap sales from
+// an hour either side, same amount first, then the closest in time.
 async function toCheck() {
   const open = await query(`SELECT * FROM tap_payments WHERE status = 'open' ORDER BY paid_at DESC LIMIT 50`);
   const out = [];
   for (const p of open) {
     const no = receiptIn(p.note);
     const sales = await query(
-      `SELECT o.id, o.receipt_no, o.status, o.amount_cents, o.created_at, TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS cashier
+      `SELECT o.id, o.receipt_no, o.status, o.amount_cents, o.self_qty, o.gift_qty, o.created_at,
+              TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS cashier
          FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
-        WHERE o.channel = 'tap' AND o.status IN ('pending', 'expired') AND o.amount_cents = ?
-          AND o.created_at BETWEEN ? - INTERVAL 60 MINUTE AND ? + INTERVAL 5 MINUTE
-        ORDER BY o.receipt_no = ? DESC, ABS(TIMESTAMPDIFF(SECOND, o.created_at, ?)) LIMIT 10`,
-      [p.amount_cents, p.paid_at, p.paid_at, no || 0, p.paid_at],
+        WHERE o.channel = 'tap' AND o.status IN ('pending', 'expired')
+          AND (o.receipt_no = ? OR o.created_at BETWEEN ? - INTERVAL 60 MINUTE AND ? + INTERVAL 5 MINUTE)
+        ORDER BY o.receipt_no = ? DESC, o.amount_cents = ? DESC, ABS(TIMESTAMPDIFF(SECOND, o.created_at, ?)) LIMIT 10`,
+      [no || 0, p.paid_at, p.paid_at, no || 0, p.amount_cents, p.paid_at],
     );
+    const list = [];
+    for (const s of sales) {
+      list.push({
+        id: s.id,
+        receiptNo: s.receipt_no,
+        status: s.status === 'pending' ? 'waiting' : 'cancelled',
+        at: s.created_at,
+        cashier: s.cashier || null,
+        amountCents: s.amount_cents,
+        what: receipts.summary(s, await stock.orderDrinks(s.id)),
+        named: !!no && s.receipt_no === no,
+      });
+    }
     out.push({
       id: p.payment_intent,
       amountCents: p.amount_cents,
       paidAt: p.paid_at,
       card: p.card,
       note: p.note,
-      sales: sales.map((s) => ({ id: s.id, receiptNo: s.receipt_no, status: s.status === 'pending' ? 'waiting' : 'cancelled', at: s.created_at, cashier: s.cashier || null })),
+      noteNames: no,
+      stripeReceiptNo: p.stripe_receipt_no || null,
+      sales: list,
     });
   }
   return out;
 }
 
-// The owner or an admin puts a payment on a sale. The amounts must match;
-// a cancelled sale is brought back as paid (its gifts go into the pool and
-// its patties and drinks come off stock).
-async function link(paymentIntent, orderId, actorId) {
+// Stripe's receipt number for the list, saved once known.
+async function saveReceiptNo(paymentIntent, receiptNo) {
+  if (receiptNo) await query('UPDATE tap_payments SET stripe_receipt_no = ? WHERE payment_intent = ?', [String(receiptNo).slice(0, 40), paymentIntent]);
+}
+
+// The owner or an admin puts a payment on a sale; a cancelled sale is
+// brought back as paid (its gifts go into the pool and its patties and
+// drinks come off stock). Different amounts need anyway: true ("confirm
+// anyway"): the sale's total becomes what Stripe took, and the difference
+// and the reason are kept for the receipt.
+async function link(paymentIntent, orderId, actorId, { anyway = false, why = '' } = {}) {
   const [p] = await query(`SELECT * FROM tap_payments WHERE payment_intent = ? AND status = 'open'`, [paymentIntent]);
   if (!p) throw new HttpError(404, 'That payment has been checked already.');
   const [o] = await query(`SELECT * FROM orders WHERE id = ? AND channel = 'tap' AND status IN ('pending', 'expired')`, [orderId]);
   if (!o) throw new HttpError(409, 'That sale is already paid or isn\'t a tap sale.');
-  if (o.amount_cents !== p.amount_cents) throw new HttpError(409, 'The amounts are different, so they can\'t be the same sale.');
+  const diff = p.amount_cents - o.amount_cents;
+  if (diff && !anyway) throw new HttpError(409, 'The amounts are different: use confirm anyway if this is the sale.');
+  if (diff) {
+    const r = await query(
+      `UPDATE orders SET amount_cents = ?, tap_diff_cents = ?, tap_diff_note = ?, tap_confirmed_by = ?, tap_confirmed_at = NOW()
+        WHERE id = ? AND status IN ('pending', 'expired')`,
+      [p.amount_cents, diff, String(why || '').trim().slice(0, 160) || null, actorId, o.id],
+    );
+    if (!r.affectedRows) throw new HttpError(409, 'That sale is already paid.');
+  }
   await markOrderPaid(o.id, { paymentIntent, actorId: o.recorded_by });
-  await query('UPDATE orders SET tap_match = ? WHERE id = ?', ['manual', o.id]);
+  await query('UPDATE orders SET tap_match = ? WHERE id = ?', [diff ? 'confirmed' : 'manual', o.id]);
   await query(`UPDATE tap_payments SET status = 'linked', order_id = ?, decided_by = ?, decided_at = NOW() WHERE payment_intent = ?`, [o.id, actorId, paymentIntent]);
-  await query("INSERT INTO ledger (type, order_id, actor_id, note) VALUES ('taplink', ?, ?, ?)", [o.id, actorId, paymentIntent]);
-  return { receiptNo: o.receipt_no };
+  const note = diff ? `${paymentIntent} · confirmed anyway: card ${(p.amount_cents / 100).toFixed(2)}, sale ${(o.amount_cents / 100).toFixed(2)}` : paymentIntent;
+  await query("INSERT INTO ledger (type, order_id, actor_id, note) VALUES ('taplink', ?, ?, ?)", [o.id, actorId, note.slice(0, 250)]);
+  return { receiptNo: o.receipt_no, diffCents: diff };
 }
 
 async function ignore(paymentIntent, actorId) {
@@ -139,4 +176,4 @@ async function ignore(paymentIntent, actorId) {
 
 const openCount = async () => (await query(`SELECT COUNT(*) AS n FROM tap_payments WHERE status = 'open'`))[0].n;
 
-module.exports = { handlePayment, toCheck, link, ignore, openCount, MATCH_MINUTES };
+module.exports = { handlePayment, toCheck, saveReceiptNo, link, ignore, openCount, receiptIn, MATCH_MINUTES };

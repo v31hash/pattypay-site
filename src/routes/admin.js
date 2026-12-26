@@ -24,7 +24,7 @@ const receipts = require('../services/receipts');
 const tap = require('../services/tap');
 const money = require('../services/money');
 const offers = require('../services/offers');
-const { paymentMode, saveStripeReceipt } = require('../services/stripe');
+const { paymentMode, saveStripeReceipt, receiptNoOf } = require('../services/stripe');
 
 const { PERMS, FULL_NAME_SQL } = accounts;
 const router = express.Router();
@@ -99,13 +99,28 @@ const canDecide = (u) => ['owner', 'developer', 'admin'].includes(u.role);
 
 router.get('/tap-payments', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ payments: await tap.toCheck(), canDecide: canDecide(req.user), currency: config.currency });
+  const payments = await tap.toCheck();
+  // Stripe's receipt number, to compare with the Stripe dashboard: asked
+  // for a few at a time, then saved.
+  for (const p of payments.filter((x) => !x.stripeReceiptNo).slice(0, 6)) {
+    try {
+      p.stripeReceiptNo = await receiptNoOf(p.id);
+      await tap.saveReceiptNo(p.id, p.stripeReceiptNo);
+    } catch (err) {
+      console.warn('stripe receipt lookup failed:', err.message);
+    }
+  }
+  res.json({ payments, canDecide: canDecide(req.user), currency: config.currency });
 });
 
 router.post('/tap-payments/:id/link', async (req, res) => {
   if (!canDecide(req.user)) throw new HttpError(403, 'Only the owner or an admin can link tap payments.');
   const orderId = String(req.body?.orderId || '');
-  res.json({ ok: true, receipt: receipts.receiptNo((await tap.link(String(req.params.id), orderId, req.user.id)).receiptNo) });
+  const anyway = req.body?.anyway === true;
+  const why = typeof req.body?.why === 'string' ? req.body.why : '';
+  const r = await tap.link(String(req.params.id), orderId, req.user.id, { anyway, why });
+  saveStripeReceipt(orderId, String(req.params.id)).catch((err) => console.warn('stripe receipt save failed:', err.message));
+  res.json({ ok: true, receipt: receipts.receiptNo(r.receiptNo), diffCents: r.diffCents });
 });
 
 router.post('/tap-payments/:id/ignore', async (req, res) => {

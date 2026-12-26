@@ -293,4 +293,12 @@ async function handle(event) {
   }
 }
 
-module.exports = { paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments, webhook, saveStripeReceipt, fillFees, feeProblem };
+// Stripe's receipt number for a payment, or null if it hasn't given one.
+async function receiptNoOf(paymentIntentId) {
+  if (!stripe) return null;
+  const pi = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
+  const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+  return (charge && charge.receipt_number) || null;
+}
+
+module.exports = { receiptNoOf, paymentMode, createCheckout, closeBoothCheckout, checkBoothCheckout, checkTapPayments, webhook, saveStripeReceipt, fillFees, feeProblem };

@@ -372,6 +372,20 @@ const STEPS = [
       `ALTER TABLE orders ADD COLUMN cash_cents INT NULL`,
     ],
   },
+  {
+    name: '012_tap_confirm',
+    sql: [
+      // A tap payment confirmed on its sale with a different amount: the
+      // sale's total becomes what Stripe took, and this keeps the
+      // difference (paid less: negative), why, and who confirmed it.
+      `ALTER TABLE orders ADD COLUMN tap_diff_cents INT NULL`,
+      `ALTER TABLE orders ADD COLUMN tap_diff_note VARCHAR(160) NULL`,
+      `ALTER TABLE orders ADD COLUMN tap_confirmed_by INT NULL`,
+      `ALTER TABLE orders ADD COLUMN tap_confirmed_at DATETIME NULL`,
+      // Stripe's receipt number, shown on "tap payments to check".
+      `ALTER TABLE tap_payments ADD COLUMN stripe_receipt_no VARCHAR(40) NULL`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {
