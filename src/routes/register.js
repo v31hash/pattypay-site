@@ -304,7 +304,8 @@ router.post('/tap-demo', async (req, res) => {
     payment_method_types: [req.body?.interac ? 'interac_present' : 'card_present'],
     description: req.body?.note ? String(req.body.note).slice(0, 100) : null,
     metadata: {},
-    created: Math.floor(Date.now() / 1000),
+    // ago: seconds in the past, to test payments linked later
+    created: Math.floor(Date.now() / 1000) - (Number.isInteger(req.body?.ago) && req.body.ago > 0 ? Math.min(req.body.ago, 7 * 86400) : 0),
   });
   res.json({ result });
 });

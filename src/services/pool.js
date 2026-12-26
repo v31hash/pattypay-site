@@ -29,8 +29,8 @@ const savePool = (q, patties) => q('UPDATE pool SET patties = ?, updated_at = NO
 
 function ledger(q, row) {
   return q(
-    'INSERT INTO ledger (type, patties_delta, cents, order_id, voucher_id, actor_id, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [row.type, row.patties || 0, row.cents || 0, row.orderId || null, row.voucherId || null, row.actorId || null, row.note || null],
+    'INSERT INTO ledger (at, type, patties_delta, cents, order_id, voucher_id, actor_id, note) VALUES (COALESCE(?, NOW()), ?, ?, ?, ?, ?, ?, ?)',
+    [row.at || null, row.type, row.patties || 0, row.cents || 0, row.orderId || null, row.voucherId || null, row.actorId || null, row.note || null],
   );
 }
 
@@ -143,13 +143,17 @@ async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, 
 // buyer gets a pickup code. Safe to call twice (Stripe can send the same
 // event more than once). The pool row is locked first, so receipt numbers
 // never clash.
-async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 } = {}) {
+// paidAt: when the customer paid, if that wasn't just now (a tap payment
+// linked by hand later): the sale, its stock and its gifts are dated then,
+// so they count on the right day.
+async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30, paidAt = null } = {}) {
+  const at = paidAt && !Number.isNaN(new Date(paidAt).getTime()) && new Date(paidAt) <= new Date() ? new Date(paidAt) : null;
   return tx(async (q) => {
     const patties = await lockPool(q);
     const r = await q(
-      `UPDATE orders SET status = 'paid', paid_at = NOW(), stripe_payment_intent = COALESCE(?, stripe_payment_intent)
+      `UPDATE orders SET status = 'paid', paid_at = COALESCE(?, NOW()), stripe_payment_intent = COALESCE(?, stripe_payment_intent)
         WHERE id = ? AND status IN ('pending', 'expired', 'failed')`,
-      [paymentIntent || null, orderId],
+      [at, paymentIntent || null, orderId],
     );
     const [order] = await q('SELECT * FROM orders WHERE id = ?', [orderId]);
     if (!r.affectedRows) return { order, already: true };
@@ -164,7 +168,7 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
 
     if (order.gift_qty > 0) {
       await savePool(q, patties + order.gift_qty);
-      await ledger(q, { type: 'gift', patties: order.gift_qty, cents: order.gift_qty * order.price_cents, orderId, actorId, note: order.channel });
+      await ledger(q, { type: 'gift', patties: order.gift_qty, cents: order.gift_qty * order.price_cents, orderId, actorId, at, note: order.channel });
     }
     let pickup = null;
     const drinks = await stock.orderDrinks(orderId, q);
@@ -172,13 +176,13 @@ async function markOrderPaid(orderId, { paymentIntent, actorId, pickupDays = 30 
     if (order.self_qty > 0 || drinks.length) {
       const what = [order.self_qty ? `${order.self_qty} for the buyer` : '', ...drinks.map((d) => `${d.qty} ${d.name}`)].filter(Boolean).join(', ');
       const offer = order.offer_name ? `, offer ${order.offer_name}` : '';
-      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents + drinksCents - (order.discount_cents || 0), orderId, actorId, note: `${order.channel}, ${what}${offer}`.slice(0, 250) });
+      await ledger(q, { type: 'sale', cents: order.self_qty * order.price_cents + drinksCents - (order.discount_cents || 0), orderId, actorId, at, note: `${order.channel}, ${what}${offer}`.slice(0, 250) });
       // Drinks come off stock once paid for.
-      if (drinks.length) await stock.takeDrinks(q, orderId, { actorId, note: order.channel });
+      if (drinks.length) await stock.takeDrinks(q, orderId, { actorId, note: order.channel, at });
       // Cash and scan to pay buyers get their patty and drinks over the
       // counter (so the patties come off stock now); online buyers get a
       // pickup code.
-      if (order.channel !== 'online') await stock.takePatties(q, order.self_qty, { kind: 'sale', actorId });
+      if (order.channel !== 'online') await stock.takePatties(q, order.self_qty, { kind: 'sale', actorId, at });
       else pickup = await insertVoucher(q, { kind: 'pickup', qty: order.self_qty, orderId, minutes: pickupDays * 24 * 60 }, PICKUP_CODE_LEN);
     }
     return { order, pickup };

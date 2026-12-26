@@ -25,8 +25,11 @@ const drinkName = (d) => `${d.brand} ${d.flavour}`;
 // The cost of n items at an average cost each (null when no cost yet).
 const costOf = (each, n) => (each === null || each === undefined ? null : Number(each) * n);
 
+// row.at: when it happened, if not now (a payment linked later is dated
+// when the customer paid).
 function log(q, row) {
-  return q('INSERT INTO stock_log (drink_id, kind, delta, after, note, actor_id, testing, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+  return q('INSERT INTO stock_log (at, drink_id, kind, delta, after, note, actor_id, testing, cost) VALUES (COALESCE(?, NOW()), ?, ?, ?, ?, ?, ?, ?, ?)', [
+    row.at || null,
     row.drinkId || null,
     row.kind,
     row.delta,
@@ -162,7 +165,7 @@ async function orderDrinks(orderId, q = query) {
 }
 
 // Takes an order's drinks out of stock (inside the payment transaction).
-async function takeDrinks(q, orderId, { actorId, note }) {
+async function takeDrinks(q, orderId, { actorId, note, at }) {
   const rows = await q(
     `SELECT od.drink_id, od.qty, d.stock, d.cost_each FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
       WHERE od.order_id = ? FOR UPDATE`,
@@ -171,7 +174,7 @@ async function takeDrinks(q, orderId, { actorId, note }) {
   for (const r of rows) {
     const after = Math.max(0, r.stock - r.qty);
     await q('UPDATE drinks SET stock = ? WHERE id = ?', [after, r.drink_id]);
-    await log(q, { drinkId: r.drink_id, kind: 'sale', delta: after - r.stock, after, actorId, note, cost: costOf(r.cost_each, after - r.stock) });
+    await log(q, { drinkId: r.drink_id, kind: 'sale', delta: after - r.stock, after, actorId, note, at, cost: costOf(r.cost_each, after - r.stock) });
   }
 }
 
@@ -189,13 +192,13 @@ async function returnDrinks(q, orderId, note) {
 }
 
 // Takes handed-over patties out of stock. The caller has locked the pool row.
-async function takePatties(q, n, { kind, actorId }) {
+async function takePatties(q, n, { kind, actorId, at }) {
   if (n <= 0) return;
   const [p] = await q('SELECT stock, cost_each FROM pool WHERE id = 1');
   if (p.stock === null) return; // not counted yet
   const after = Math.max(0, p.stock - n);
   await q('UPDATE pool SET stock = ? WHERE id = 1', [after]);
-  await log(q, { kind, delta: after - p.stock, after, actorId, cost: costOf(p.cost_each, after - p.stock) });
+  await log(q, { kind, delta: after - p.stock, after, actorId, at, cost: costOf(p.cost_each, after - p.stock) });
 }
 
 // A free patty that didn't go out after all goes back on the shelf.

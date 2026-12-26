@@ -79,7 +79,7 @@ async function handlePayment(pi) {
   const note = noteOf(pi);
   const found = await findSale(pi, note);
   if (found) {
-    await markOrderPaid(found.order.id, { paymentIntent: pi.id });
+    await markOrderPaid(found.order.id, { paymentIntent: pi.id, paidAt: new Date((pi.created || Date.now() / 1000) * 1000) });
     await query('UPDATE orders SET tap_match = ? WHERE id = ?', [found.how, found.order.id]);
     return 'matched';
   }
@@ -165,7 +165,8 @@ async function link(paymentIntent, orderId, actorId, { anyway = false, why = '' 
     );
     if (!r.affectedRows) throw new HttpError(409, 'That sale is already paid.');
   }
-  await markOrderPaid(o.id, { paymentIntent, actorId: o.recorded_by });
+  // Dated when the customer paid, not when it was linked.
+  await markOrderPaid(o.id, { paymentIntent, actorId: o.recorded_by, paidAt: p.paid_at });
   await query('UPDATE orders SET tap_match = ? WHERE id = ?', [diff ? 'confirmed' : 'manual', o.id]);
   await query(`UPDATE tap_payments SET status = 'linked', order_id = ?, decided_by = ?, decided_at = NOW() WHERE payment_intent = ?`, [o.id, actorId, paymentIntent]);
   const note = diff ? `${paymentIntent} · confirmed anyway: card ${(p.amount_cents / 100).toFixed(2)}, sale ${(o.amount_cents / 100).toFixed(2)}` : paymentIntent;

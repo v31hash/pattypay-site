@@ -312,6 +312,16 @@ const ok = (r, label) => {
     assert.equal(chk.payments[0].sales[0].id, t4.id, 'the sale its note names comes first');
     ok(await owner(`/api/admin/tap-payments/${chk.payments[0].id}/link`, { method: 'POST', body: { orderId: t4.id } }), 'link late payment');
     assert.equal(ok(await owner(`/api/admin/receipts/${t4.receipt}`), 'receipt').status, 'paid');
+    // Linked later: dated when the customer paid, not when it was linked
+    const t7 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
+    ok(await cashier(`/api/register/tap/${t7.id}/cancel`, { method: 'POST' }), 'cancel tap');
+    ok(await cashier('/api/register/tap-demo', { method: 'POST', body: { amountCents: t7.amountCents, note: t7.receipt, ago: 3 * 3600 } }), 'old payment');
+    chk = ok(await owner('/api/admin/tap-payments'), 'tap payments');
+    const p7 = chk.payments.find((p) => p.sales[0] && p.sales[0].id === t7.id);
+    ok(await owner(`/api/admin/tap-payments/${p7.id}/link`, { method: 'POST', body: { orderId: t7.id } }), 'link old payment');
+    const r7 = ok(await owner(`/api/admin/receipts/${t7.receipt}`), 'receipt');
+    assert.ok(Math.abs(new Date(r7.paidAt) - new Date(p7.paidAt)) < 2000, 'paid at the payment time');
+    assert.ok(Date.now() - new Date(r7.paidAt) > 2 * 3600 * 1000, 'not when it was linked');
     // The note without the R still matches
     const t6 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
     assert.equal((await tapPay(t6.amountCents, t6.receipt.replace('R-', ''))).result, 'matched', 'note without the R');
