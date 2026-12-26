@@ -175,6 +175,19 @@
     }
     if (pick) pick.addEventListener('change', refresh);
 
+    // What linking does to this sale, in its own words: only the stock and
+    // the pool it touches.
+    function effects(s) {
+      const out = [];
+      const items = [];
+      if (s.selfQty) items.push(`${s.selfQty} ${s.selfQty === 1 ? 'patty' : 'patties'} for the buyer`);
+      for (const x of s.drinks || []) items.push(`${x.qty} ${x.name}`);
+      const one = items.length === 1 && /^1 /.test(items[0]);
+      if (items.length) out.push(`${items.join(', ')} ${one ? 'comes' : 'come'} off stock.`);
+      if (s.giftQty) out.push(`${s.giftQty} ${s.giftQty === 1 ? 'patty goes' : 'patties go'} into the pool.`);
+      return out;
+    }
+
     const act = async (path, body, done) => {
       try {
         await api(`/api/admin/tap-payments/${encodeURIComponent(p.id)}/${path}`, { method: 'POST', body });
@@ -191,7 +204,7 @@
       if (!s) return;
       const diff = p.amountCents - s.amountCents;
       if (!diff) {
-        if (!confirm(`Put this ${money(p.amountCents, cur)} payment on R-${s.receiptNo}?\nIt becomes paid: its gifts go into the pool and its patties and drinks come off stock.`)) return;
+        if (!confirm([`Put this ${money(p.amountCents, cur)} payment on R-${s.receiptNo}?`, `R-${s.receiptNo} becomes paid by tap.`, ...effects(s)].join('\n'))) return;
         act('link', { orderId: s.id }, `linked to R-${s.receiptNo}`);
         return;
       }
@@ -205,7 +218,7 @@
           'ul',
           {},
           el('li', { text: `R-${s.receiptNo} becomes paid by card (tap)${p.stripeReceiptNo ? `, with stripe receipt #${p.stripeReceiptNo} saved on it` : ', with this stripe payment saved on it'}.` }),
-          el('li', { text: 'its gifts go into the pool, and its patties and drinks come off stock.' }),
+          ...effects(s).map((e) => el('li', { text: e })),
           el('li', { text: `money taken in counts ${money(p.amountCents, cur)}, what stripe actually took.` }),
           el('li', { text: `the receipt shows the difference: card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale.` }),
         ),

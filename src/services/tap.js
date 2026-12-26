@@ -111,6 +111,7 @@ async function toCheck() {
     );
     const list = [];
     for (const s of sales) {
+      const drinks = await stock.orderDrinks(s.id);
       list.push({
         id: s.id,
         receiptNo: s.receipt_no,
@@ -118,7 +119,10 @@ async function toCheck() {
         at: s.created_at,
         cashier: s.cashier || null,
         amountCents: s.amount_cents,
-        what: receipts.summary(s, await stock.orderDrinks(s.id)),
+        what: receipts.summary(s, drinks),
+        selfQty: s.self_qty,
+        giftQty: s.gift_qty,
+        drinks: drinks.map((x) => ({ name: x.name, qty: x.qty })),
         named: !!no && s.receipt_no === no,
       });
     }
