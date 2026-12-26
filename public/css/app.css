@@ -1755,9 +1755,15 @@ body.ink .menu-note {
 }
 
 .stock-numbers {
-  display: flex;
-  align-items: flex-start;
-  gap: 28px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  align-items: start;
+  gap: 18px 28px;
+}
+
+.stock-numbers > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .stock-left {
