@@ -164,6 +164,7 @@ event; at the register, online, or both; on or off. Rules:
 - A free drink is **optional**: the sale goes through without one.
 - Every offer that's on is listed by name on the order page and the register (v1.9.3).
 - **Split · cash + card** (v1.10.0): the cashier types the cash part, and the card pays the rest by tap or scan to pay. Only the card part goes to Stripe (enter just that in the Stripe app). A split missed at the booth can be fixed on **tap payments to check**: "the rest was paid in cash". Receipts show both parts, and money counts the cash part as cash.
+- The dashboard's activity list loads **50 more** at a time, and type buttons narrow it to sales, gifts & free patties, tap payments, or accounts & settings (v1.10.1).
 - The register shows **break even** under its header: the event on today (else today). The owner and the menu & stock privilege see the dollars and can tap through to the today tab; cashiers see the bar and the patties to go (v1.9.8).
 - The register and the order page show the offer as the sale is put together (and
   tag the drinks that are free); the server works the price out again from its own

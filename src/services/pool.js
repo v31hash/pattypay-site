@@ -412,6 +412,35 @@ async function openFreeVouchers() {
 }
 
 async function recentActivity(limit) {
+  return activityPage({ limit });
+}
+
+// The activity list's kinds, for the dashboard's type buttons.
+const ACTIVITY_KINDS = {
+  sales: ['sale', 'refund', 'pickup', 'qrcancel', 'tapcancel', 'taplink'],
+  free: ['gift', 'redeem', 'freesent', 'putback', 'adjust'],
+  tap: ['tapcancel', 'taplink'],
+  team: ['account', 'signin', 'settings', 'note'],
+};
+
+// A page of activity, newest first: before an id (show more) or after one
+// (new since), of one kind or all.
+async function activityPage({ kind = 'all', before = null, after = null, limit = 50 } = {}) {
+  const where = [];
+  const args = [];
+  const types = ACTIVITY_KINDS[kind];
+  if (types) {
+    where.push(`l.type IN (${types.map(() => '?').join(', ')})`);
+    args.push(...types);
+  }
+  if (before) {
+    where.push('l.id < ?');
+    args.push(before);
+  }
+  if (after) {
+    where.push('l.id > ?');
+    args.push(after);
+  }
   return query(
     `SELECT l.id, l.at, l.type, l.patties_delta, l.cents, l.note,
             TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS actor, u.role AS actor_role, v.code,
@@ -421,12 +450,24 @@ async function recentActivity(limit) {
        LEFT JOIN vouchers v ON v.id = l.voucher_id
        LEFT JOIN orders o ON o.id = l.order_id
        LEFT JOIN orders g ON g.id = v.gift_order_id AND l.type = 'redeem'
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY l.id DESC LIMIT ?`,
-    [limit],
+    [...args, limit],
   );
 }
 
+async function activityCount(kind = 'all') {
+  const types = ACTIVITY_KINDS[kind];
+  const [r] = types
+    ? await query(`SELECT COUNT(*) AS n FROM ledger WHERE type IN (${types.map(() => '?').join(', ')})`, types)
+    : await query('SELECT COUNT(*) AS n FROM ledger');
+  return Number(r.n);
+}
+
 module.exports = {
+  activityPage,
+  activityCount,
+  ACTIVITY_KINDS,
   poolNumbers,
   todayStats,
   createOrder,

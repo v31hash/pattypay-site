@@ -53,6 +53,19 @@ const log = (actorId, note) => query("INSERT INTO ledger (type, actor_id, note) 
 
 const { abilities } = accounts;
 
+/* ---------- ACTIVITY ---------- */
+// Show more and the type buttons: 50 at a time, older than ?before, or new
+// since ?after, of one kind.
+router.get('/activity', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const kind = pool.ACTIVITY_KINDS[req.query.kind] ? String(req.query.kind) : 'all';
+  const id = (v) => (/^\d{1,12}$/.test(String(v || '')) ? Number(v) : null);
+  const before = id(req.query.before);
+  const after = id(req.query.after);
+  const [rows, total] = await Promise.all([pool.activityPage({ kind, before, after, limit: 50 }), pool.activityCount(kind)]);
+  res.json({ kind, activity: rows, total, more: !after && rows.length === 50 });
+});
+
 /* ---------- OVERVIEW ---------- */
 router.get('/overview', async (req, res) => {
   const [settings, numbers, today, activity, lowStock] = await Promise.all([

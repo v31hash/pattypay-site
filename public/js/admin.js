@@ -72,9 +72,83 @@
     $('#hints').classList.toggle('hidden', !hints.length);
     $('#hints').replaceChildren(el('h3', { text: 'to do' }), ...hints.map((h) => el('p', { class: 'small', text: h })));
 
-    $('#activity').replaceChildren(...d.activity.map((a) => el('li', {}, el('span', { text: activityLine(a, cur) }), el('span', { class: 'muted', text: dateTime(a.at) }))));
+    actCur = cur;
+    if (act.kind === 'all') mergeNew(d.activity);
+    else loadNewActivity().catch(() => {});
 
     if (!formDirty) fillSettings(d.settings);
+  }
+
+  /* ---------- ACTIVITY ---------- */
+  // The dashboard's activity: the latest 50 come with each refresh; show
+  // more loads 50 older at a time and keeps them; a type button narrows it.
+  const act = { kind: 'all', rows: [], total: 0, more: false, loading: false };
+  let actCur;
+  function renderActivity() {
+    $('#activity').replaceChildren(...act.rows.map((a) => el('li', {}, el('span', { text: activityLine(a, actCur) }), el('span', { class: 'muted', text: dateTime(a.at) }))));
+    if (!act.rows.length) $('#activity').append(el('li', {}, el('span', { class: 'muted', text: 'nothing here yet.' })));
+    $('#activityMore').classList.toggle('hidden', !act.more);
+    $('#activityEnd').classList.toggle('hidden', act.more || act.rows.length <= 50);
+    $('#activityShown').textContent = act.total ? `showing ${act.rows.length} of ${act.total.toLocaleString()}` : '';
+  }
+  // New entries go on top; the ones already loaded stay.
+  function mergeNew(rows) {
+    const top = act.rows.length ? act.rows[0].id : 0;
+    const fresh = rows.filter((a) => a.id > top);
+    if (!act.rows.length) {
+      act.rows = rows.slice();
+      act.more = rows.length >= 50;
+      refreshCount().catch(() => {});
+    } else {
+      act.rows = [...fresh, ...act.rows];
+      act.total += fresh.length;
+    }
+    renderActivity();
+  }
+  async function refreshCount() {
+    const r = await api(`/api/admin/activity?kind=${act.kind}&after=999999999999`);
+    act.total = r.total;
+    renderActivity();
+  }
+  async function loadNewActivity() {
+    if (!act.rows.length || act.loading) return;
+    const r = await api(`/api/admin/activity?kind=${act.kind}&after=${act.rows[0].id}`);
+    if (r.kind !== act.kind) return;
+    mergeNew(r.activity);
+  }
+  async function loadActivity(older) {
+    if (act.loading) return;
+    act.loading = true;
+    $('#activityMore').disabled = true;
+    try {
+      const last = act.rows.length ? act.rows[act.rows.length - 1].id : null;
+      const r = await api(`/api/admin/activity?kind=${act.kind}${older && last ? `&before=${last}` : ''}`);
+      if (r.kind !== act.kind) return;
+      act.rows = older ? [...act.rows, ...r.activity.filter((a) => !last || a.id < last)] : r.activity;
+      act.total = r.total;
+      act.more = r.more;
+      renderActivity();
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      act.loading = false;
+      $('#activityMore').disabled = false;
+    }
+  }
+  $('#activityMore').addEventListener('click', () => loadActivity(true));
+  for (const b of document.querySelectorAll('[data-act-kind]')) {
+    b.addEventListener('click', () => {
+      if (act.kind === b.dataset.actKind) return;
+      act.kind = b.dataset.actKind;
+      for (const x of document.querySelectorAll('[data-act-kind]')) {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      }
+      act.rows = [];
+      act.total = 0;
+      renderActivity();
+      loadActivity(false);
+    });
   }
 
   function fillSettings(s) {

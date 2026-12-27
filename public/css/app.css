@@ -3633,3 +3633,37 @@ body.chilli .powered .mark-white {
   background: var(--ink);
   box-shadow: inset 0 0 0 3px var(--cream);
 }
+
+/* ------------------------------------------------------------
+   ACTIVITY-MORE
+   The dashboard's activity: type buttons, and show 50 more.
+   ------------------------------------------------------------ */
+.activity-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kind-chip {
+  padding: 5px 12px;
+  font: 700 0.8rem var(--body);
+  color: var(--ink);
+  background: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.kind-chip.on {
+  color: var(--cream);
+  background: var(--ink);
+}
+
+.activity-more {
+  align-self: center;
+}
+
+.activity-end {
+  align-self: center;
+  margin: 0;
+}

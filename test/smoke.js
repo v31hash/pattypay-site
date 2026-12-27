@@ -679,6 +679,16 @@ const ok = (r, label) => {
     assert.equal(m.otherCents, 15000 + 12000 + Math.round(31000 / dim) + 4000, "today's share of each cost");
     assert.ok(m.switch.some((x) => x.key === `event:${ev}`), 'the event is on the switch');
     const me2 = ok(await owner2(`/api/admin/money?view=event:${ev}`), 'event view');
+    // Activity: pages of 50, older with ?before, one kind with ?kind
+    const act1 = ok(await owner2('/api/admin/activity'), 'activity');
+    assert.ok(act1.activity.length > 0 && act1.activity.length <= 50);
+    assert.ok(act1.total >= act1.activity.length);
+    const oldest = act1.activity[act1.activity.length - 1].id;
+    const act2 = ok(await owner2(`/api/admin/activity?before=${oldest}`), 'older activity');
+    assert.ok(act2.activity.every((a) => a.id < oldest), 'only older entries');
+    const actT = ok(await owner2('/api/admin/activity?kind=team'), 'team activity');
+    assert.ok(actT.activity.every((a) => ['account', 'signin', 'settings', 'note'].includes(a.type)));
+    assert.equal(ok(await owner2('/api/admin/activity?kind=nonsense'), 'bad kind').kind, 'all');
     // The register's break-even box: the event on today; dollars only for the owner
     const rbOwner = ok(await owner2('/api/register/break-even'), 'register break even');
     assert.equal(rbOwner.kind, 'event');

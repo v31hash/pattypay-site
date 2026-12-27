@@ -124,8 +124,21 @@
         </div>
         <div class="card stack hidden" id="hints"></div>
         <div class="card stack">
-          <h3>activity</h3>
+          <div class="row between">
+            <h3>activity</h3>
+            <span class="small muted" id="activityShown"></span>
+          </div>
+          <!-- ACTIVITY-KINDS: narrow the list to one kind -->
+          <div class="activity-kinds" role="group" aria-label="show">
+            <button type="button" class="kind-chip on" data-act-kind="all" aria-pressed="true">all</button>
+            <button type="button" class="kind-chip" data-act-kind="sales" aria-pressed="false">sales</button>
+            <button type="button" class="kind-chip" data-act-kind="free" aria-pressed="false">gifts &amp; free patties</button>
+            <button type="button" class="kind-chip" data-act-kind="tap" aria-pressed="false">tap payments</button>
+            <button type="button" class="kind-chip" data-act-kind="team" aria-pressed="false">accounts &amp; settings</button>
+          </div>
           <ul class="list small" id="activity"></ul>
+          <button type="button" class="btn activity-more hidden" id="activityMore">show 50 more</button>
+          <p class="small muted activity-end hidden" id="activityEnd">that's all of them.</p>
         </div>
       </section>
 
