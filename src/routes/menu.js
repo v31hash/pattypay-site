@@ -7,7 +7,8 @@
 const express = require('express');
 const { HttpError } = require('../lib/util');
 const { requireRole } = require('../lib/sessions');
-const { getSettings, updateSettings } = require('../lib/settings');
+const { getSettings, updateSettings, priceNote } = require('../lib/settings');
+const { query } = require('../db');
 const { PERMS, canEditMenu } = require('../services/accounts');
 const stock = require('../services/stock');
 
@@ -42,7 +43,11 @@ router.get('/', async (req, res) => {
 
 router.patch('/patty', canEdit, async (req, res) => {
   const { priceCents, warn } = req.body || {};
-  if (priceCents !== undefined) await updateSettings({ priceCents }, req.user.id);
+  if (priceCents !== undefined) {
+    const before = (await getSettings()).priceCents;
+    const after = (await updateSettings({ priceCents }, req.user.id)).priceCents;
+    if (after !== before) await query("INSERT INTO ledger (type, actor_id, note) VALUES ('settings', ?, ?)", [req.user.id, priceNote(before, after)]);
+  }
   if (warn !== undefined) await stock.setPattyWarn(warn);
   res.json({ ok: true });
 });

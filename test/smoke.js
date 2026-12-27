@@ -538,6 +538,12 @@ const ok = (r, label) => {
     assert.equal((await owner2('/api/admin/settings', { method: 'PATCH', body: {} })).status, 200);
     assert.equal((await admin('/api/admin/settings', { method: 'PATCH', body: { priceCents: 600 } })).status, 403, 'price needs the privilege');
 
+    // A patty price change is logged old → new, then put back
+    const p0 = ok(await owner2('/api/admin/overview'), 'overview').settings.priceCents;
+    ok(await owner2(`${M}/patty`, { method: 'PATCH', body: { priceCents: p0 + 25 } }), 'patty price');
+    const plog = ok(await owner2('/api/admin/activity?kind=team'), 'activity').activity[0];
+    assert.equal(plog.note, `patty price ${p0} → ${p0 + 25} cents`);
+    ok(await owner2(`${M}/patty`, { method: 'PATCH', body: { priceCents: p0 } }), 'patty price back');
     const zero = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Coca-Cola', flavour: 'Zero', priceCents: 200, stock: 3, warnAt: 1, paidCents: 180 } }), 'add drink').id;
     const spare = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'coca-cola', flavour: 'Cherry', priceCents: 200 } }), 'add drink 2').id;
     assert.equal((await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Coca-Cola', flavour: 'Zero', priceCents: 200 } })).status, 409, 'no duplicates');

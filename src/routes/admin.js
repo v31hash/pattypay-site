@@ -13,7 +13,7 @@ const os = require('node:os');
 const express = require('express');
 const config = require('../config');
 const { query } = require('../db');
-const { getSettings, updateSettings } = require('../lib/settings');
+const { getSettings, updateSettings, priceNote } = require('../lib/settings');
 const { HttpError, clientIp, int, hashPassword, randomToken } = require('../lib/util');
 const { requireRole, signOutUser, signOutEveryone } = require('../lib/sessions');
 const accounts = require('../services/accounts');
@@ -213,8 +213,11 @@ router.patch('/settings', async (req, res) => {
   if (patch.onlinePayments === true && !paymentMode()) {
     throw new HttpError(400, 'Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in cPanel first, then restart the app.');
   }
+  const before = await getSettings();
   const settings = await updateSettings(patch, req.user.id);
-  await query("INSERT INTO ledger (type, actor_id, note) VALUES ('settings', ?, ?)", [req.user.id, Object.keys(patch).join(', ').slice(0, 250)]);
+  // The patty price shows old → new; other settings by name.
+  const changed = Object.keys(patch).map((k) => (k === 'priceCents' ? (settings.priceCents !== before.priceCents ? priceNote(before.priceCents, settings.priceCents) : null) : k)).filter(Boolean);
+  if (changed.length) await query("INSERT INTO ledger (type, actor_id, note) VALUES ('settings', ?, ?)", [req.user.id, changed.join(', ').slice(0, 250)]);
   res.json({ settings });
 });
 

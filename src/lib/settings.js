@@ -81,4 +81,7 @@ async function updateSettings(patch, userId) {
   return getSettings();
 }
 
-module.exports = { getSettings, updateSettings, DEFAULTS };
+// The patty price change, old → new, for the activity list (like drinks).
+const priceNote = (before, after) => `patty price ${before} → ${after} cents`;
+
+module.exports = { getSettings, updateSettings, priceNote, DEFAULTS };
