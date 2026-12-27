@@ -118,9 +118,10 @@ router.post('/tap-payments/:id/link', async (req, res) => {
   const orderId = String(req.body?.orderId || '');
   const anyway = req.body?.anyway === true;
   const why = typeof req.body?.why === 'string' ? req.body.why : '';
-  const r = await tap.link(String(req.params.id), orderId, req.user.id, { anyway, why });
+  const restCash = req.body?.restCash === true;
+  const r = await tap.link(String(req.params.id), orderId, req.user.id, { anyway, why, restCash });
   saveStripeReceipt(orderId, String(req.params.id)).catch((err) => console.warn('stripe receipt save failed:', err.message));
-  res.json({ ok: true, receipt: receipts.receiptNo(r.receiptNo), diffCents: r.diffCents });
+  res.json({ ok: true, receipt: receipts.receiptNo(r.receiptNo), diffCents: r.diffCents, splitCashCents: r.splitCashCents });
 });
 
 router.post('/tap-payments/:id/ignore', async (req, res) => {

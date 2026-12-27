@@ -147,6 +147,24 @@ async function boothOrder(id) {
   return o;
 }
 
+/* ---------- SPLIT ---------- */
+// Split purchase: part cash, the rest by card (tap or scan to pay). The
+// cash part must leave something for the card. A bad amount drops the sale.
+function splitAsked(body) {
+  const raw = body && body.splitCashCents;
+  return raw === undefined || raw === null || raw === '' ? null : Number(raw);
+}
+async function applySplit(order, cashCents) {
+  if (cashCents === null) return;
+  if (!Number.isInteger(cashCents) || cashCents < 1 || cashCents >= order.amount_cents) {
+    await query('DELETE FROM order_drinks WHERE order_id = ?', [order.id]);
+    await query("DELETE FROM orders WHERE id = ? AND status = 'pending'", [order.id]);
+    throw new HttpError(400, `The cash part must be more than $0 and less than the $${(order.amount_cents / 100).toFixed(2)} total.`);
+  }
+  await query('UPDATE orders SET split_cash_cents = ? WHERE id = ?', [cashCents, order.id]);
+  order.split_cash_cents = cashCents;
+}
+
 // Where the sale stands. A sale whose time ran out (or that the cashier
 // cancels) is closed in Stripe first: if the customer paid at that very
 // moment, it counts as paid.
@@ -168,6 +186,8 @@ async function boothStatus(id, { cancelBy } = {}) {
     status: o.status === 'pending' ? 'waiting' : o.status === 'paid' ? 'paid' : 'cancelled',
     secondsLeft: o.status === 'pending' ? Number(o.seconds_left) : 0,
     amountCents: o.amount_cents,
+    cardCents: o.amount_cents - (o.split_cash_cents || 0),
+    splitCashCents: o.split_cash_cents || 0,
     selfQty: o.self_qty,
     giftQty: o.gift_qty,
     drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })),
@@ -210,6 +230,7 @@ router.post('/qr', rateLimit('qr', 30, 60, perUser), async (req, res) => {
   const order = await pool.createOrder({
     channel: 'booth', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, drinks, holdMinutes: QR_MINUTES,
   });
+  await applySplit(order, splitAsked(req.body));
   try {
     if (mode === 'demo') await query('UPDATE orders SET checkout_url = ? WHERE id = ?', [`${config.publicOrigin}/paid?o=${order.id}&demo=1`, order.id]);
     else await createCheckout(order);
@@ -269,6 +290,8 @@ async function tapStatus(id) {
     status: o.status === 'pending' ? 'waiting' : o.status === 'paid' ? 'paid' : 'cancelled',
     ageSeconds: Number(o.age),
     amountCents: o.amount_cents,
+    cardCents: o.amount_cents - (o.split_cash_cents || 0),
+    splitCashCents: o.split_cash_cents || 0,
     selfQty: o.self_qty,
     giftQty: o.gift_qty,
     drinks: drinks.map((d) => ({ name: d.name, qty: d.qty })),
@@ -285,6 +308,7 @@ router.post('/tap', rateLimit('tap', 30, 60, perUser), async (req, res) => {
   const order = await pool.createOrder({
     channel: 'tap', selfQty, giftQty, priceCents: s.priceCents, recordedBy: req.user.id, drinks, holdMinutes: TAP_HOLD_MINUTES, numberNow: true,
   });
+  await applySplit(order, splitAsked(req.body));
   res.json(await tapStatus(order.id));
 });
 

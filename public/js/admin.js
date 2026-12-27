@@ -119,6 +119,7 @@
             el('b', { text: money(r.amountCents, d.currency) }),
             STATUS_PILL[r.status] ? el('span', { class: `pill ${STATUS_PILL[r.status][0]}`, text: STATUS_PILL[r.status][1] }) : null,
             r.tapDiffCents ? el('span', { class: 'pill wait', text: `${money(Math.abs(r.tapDiffCents), d.currency)} ${r.tapDiffCents < 0 ? 'short' : 'over'}` }) : null,
+            r.splitCashCents ? el('span', { class: 'pill split', text: `split · ${money(r.splitCashCents, d.currency)} cash` }) : null,
           ),
           el('td', {}, ...giftPills(r)),
           el('td', {}, el('button', { type: 'button', class: 'btn small', text: open ? 'close' : 'view', onclick: () => toggleReceipt(r.no) })),
@@ -148,7 +149,7 @@
     const sales = p.sales;
     const sale = () => sales.find((x) => x.id === (pick ? pick.value : '')) || null;
     const saleText = (s) =>
-      `R-${s.receiptNo} · ${money(s.amountCents, cur)} · ${s.what || 'nothing'} · ${s.cashier ? `${s.cashier.split(' ')[0]} · ` : ''}${time(s.at)} · ${s.status}`;
+      `R-${s.receiptNo} · ${money(s.amountCents, cur)}${s.splitCashCents ? ` (${money(s.splitCashCents, cur)} cash, card ${money(s.cardCents, cur)})` : ''} · ${s.what || 'nothing'} · ${s.cashier ? `${s.cashier.split(' ')[0]} · ` : ''}${time(s.at)} · ${s.status}`;
     const pick = sales.length
       ? el('select', { class: 'tap-pick', 'aria-label': 'which sale' }, ...sales.map((s) => el('option', { value: s.id, text: saleText(s) })))
       : null;
@@ -162,7 +163,7 @@
       const s = sale();
       ask.classList.add('hidden');
       if (!s) return;
-      const diff = p.amountCents - s.amountCents;
+      const diff = p.amountCents - s.cardCents;
       diffTag.classList.toggle('hidden', !diff);
       diffTag.className = `tap-diff ${diff < 0 ? 'less' : 'more'}${diff ? '' : ' hidden'}`;
       diffTag.textContent = diff ? `card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale` : '';
@@ -202,30 +203,54 @@
     go.addEventListener('click', () => {
       const s = sale();
       if (!s) return;
-      const diff = p.amountCents - s.amountCents;
+      const diff = p.amountCents - s.cardCents;
       if (!diff) {
         if (!confirm([`Put this ${money(p.amountCents, cur)} payment on R-${s.receiptNo}?`, `R-${s.receiptNo} becomes paid by tap.`, ...effects(s)].join('\n'))) return;
         act('link', { orderId: s.id }, `linked to R-${s.receiptNo}`);
         return;
       }
       const why = el('input', { class: 'tap-why', maxlength: '160', placeholder: 'e.g. cashier typed $18.00 in the stripe app' });
-      const yes = el('button', { type: 'button', class: 'btn small ink', text: `yes, confirm R-${s.receiptNo} at ${money(p.amountCents, cur)}` });
-      yes.addEventListener('click', () => act('link', { orderId: s.id, anyway: true, why: why.value }, `confirmed R-${s.receiptNo} at ${money(p.amountCents, cur)}`));
+      const yes = el('button', { type: 'button', class: 'btn small ink' });
+      // Card paid less: was the rest paid in cash (a split), or was it short?
+      let restCash = diff < 0;
+      const rest = money(-diff, cur);
+      const choice = (on, title, sub) => {
+        const b = el('button', { type: 'button', class: `tap-choice${on ? ' on' : ''}`, 'aria-pressed': String(on) }, el('span', { class: 'tap-dot', 'aria-hidden': 'true' }), el('span', {}, el('b', { text: title }), el('br'), el('span', { class: 'small muted', text: sub })));
+        return b;
+      };
+      const cashChoice = choice(true, 'the rest was paid in cash', `R-${s.receiptNo} stays ${money(s.amountCents, cur)}: ${money(p.amountCents, cur)} card + ${money(-diff + (s.splitCashCents || 0), cur)} cash. money taken in counts all of it.`);
+      const shortChoice = choice(false, 'the card was short (nothing else paid)', `R-${s.receiptNo} becomes ${money(s.amountCents + diff, cur)}, with "card paid ${rest} less than the sale".`);
+      const setYes = () => {
+        yes.textContent = restCash ? `yes, confirm R-${s.receiptNo}: ${money(p.amountCents, cur)} card + ${money(-diff + (s.splitCashCents || 0), cur)} cash` : `yes, confirm R-${s.receiptNo} at ${money(s.amountCents + diff, cur)}`;
+        cashChoice.classList.toggle('on', restCash);
+        shortChoice.classList.toggle('on', !restCash);
+        cashChoice.setAttribute('aria-pressed', String(restCash));
+        shortChoice.setAttribute('aria-pressed', String(!restCash));
+        effectsList.replaceChildren(...lines().map((e) => el('li', { text: e })));
+      };
+      cashChoice.addEventListener('click', () => { restCash = true; setYes(); });
+      shortChoice.addEventListener('click', () => { restCash = false; setYes(); });
+      const lines = () => [
+        `R-${s.receiptNo} becomes paid by card (tap)${p.stripeReceiptNo ? `, with stripe receipt #${p.stripeReceiptNo} saved on it` : ', with this stripe payment saved on it'}.`,
+        ...effects(s),
+        restCash ? `money taken in counts ${money(s.amountCents, cur)}: ${money(p.amountCents, cur)} by card and ${money(-diff + (s.splitCashCents || 0), cur)} in cash.` : `money taken in counts ${money(s.amountCents + diff, cur)}, what was actually paid.`,
+        restCash ? `the receipt shows both: paid by card ${money(p.amountCents, cur)}, paid in cash ${money(-diff + (s.splitCashCents || 0), cur)}.` : `the receipt shows the difference: card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale.`,
+      ];
+      const effectsList = el('ul');
+      yes.addEventListener('click', () =>
+        act('link', { orderId: s.id, anyway: true, why: why.value, restCash: diff < 0 && restCash }, restCash ? `confirmed R-${s.receiptNo}: card + cash` : `confirmed R-${s.receiptNo} at ${money(s.amountCents + diff, cur)}`),
+      );
       const no = el('button', { type: 'button', class: 'btn small ghost', text: 'cancel', onclick: () => ask.classList.add('hidden') });
+      if (diff > 0) restCash = false;
       ask.replaceChildren(
-        el('b', { class: 'tap-confirm-title', text: `put this ${money(p.amountCents, cur)} stripe payment on R-${s.receiptNo}?` }),
-        el(
-          'ul',
-          {},
-          el('li', { text: `R-${s.receiptNo} becomes paid by card (tap)${p.stripeReceiptNo ? `, with stripe receipt #${p.stripeReceiptNo} saved on it` : ', with this stripe payment saved on it'}.` }),
-          ...effects(s).map((e) => el('li', { text: e })),
-          el('li', { text: `money taken in counts ${money(p.amountCents, cur)}, what stripe actually took.` }),
-          el('li', { text: `the receipt shows the difference: card paid ${money(Math.abs(diff), cur)} ${diff < 0 ? 'less' : 'more'} than the sale.` }),
-        ),
+        el('b', { class: 'tap-confirm-title', text: diff < 0 ? `put this ${money(p.amountCents, cur)} stripe payment on R-${s.receiptNo}. what happened to the other ${rest}?` : `put this ${money(p.amountCents, cur)} stripe payment on R-${s.receiptNo}?` }),
+        diff < 0 ? el('div', { class: 'tap-choices' }, cashChoice, shortChoice) : null,
+        effectsList,
         el('label', { class: 'small' }, el('b', { text: 'why the difference? ' }), el('span', { class: 'muted', text: '(optional, shows on the receipt)' })),
         why,
         el('div', { class: 'row' }, yes, no),
       );
+      setYes();
       ask.classList.remove('hidden');
       why.focus();
     });
@@ -301,6 +326,9 @@
       const via = { booth: 'paid by card at the booth (scan to pay)', tap: 'paid by tap (stripe terminal app)' }[r.channel];
       meta.push(el('b', { text: via ? `${via}${r.cashier ? ` · ${r.cashier}` : ''}` : 'paid by card through stripe' }));
       if (r.tapMatch) meta.push(el('span', { text: { note: 'matched by the receipt number in the note', amount: 'matched by the amount (no note)', manual: 'linked by hand on the receipts tab', confirmed: 'confirmed by hand with a different amount' }[r.tapMatch] }));
+      if (r.split && r.split.by) {
+        meta.push(el('span', { class: 'receipt-diff-note', text: `rest marked as cash by ${r.split.by}${r.split.at ? `, ${dateTime(r.split.at)}` : ''}${r.split.note ? `: "${r.split.note}"` : ''}` }));
+      }
       if (r.tapDiff) {
         const who = r.tapDiff.by ? `confirmed by ${r.tapDiff.by}` : 'confirmed';
         meta.push(el('span', { class: 'receipt-diff-note', text: `${who}${r.tapDiff.at ? `, ${dateTime(r.tapDiff.at)}` : ''}${r.tapDiff.note ? `: "${r.tapDiff.note}"` : ''}` }));
@@ -328,6 +356,12 @@
         {},
         ...r.lines.map((l) => el('div', { class: `receipt-line${l.diff ? ' diff' : ''}` }, el('span', { text: l.label }), el('span', { text: l.cents < 0 ? `−${money(-l.cents, cur)}` : money(l.cents, cur) }))),
         el('div', { class: 'receipt-line total' }, el('span', { text: 'total' }), el('span', { text: money(r.amountCents, cur) })),
+        ...(r.split
+          ? [
+              el('div', { class: 'receipt-line pay' }, el('span', { text: `paid by card (${r.channel === 'booth' ? 'scan to pay' : 'tap'})` }), el('span', { text: money(r.split.cardCents, cur) })),
+              el('div', { class: 'receipt-line pay' }, el('span', { text: 'paid in cash' }), el('span', { text: money(r.split.cashCents, cur) })),
+            ]
+          : []),
         ...(r.cashCents !== null && r.cashCents !== undefined
           ? [
               el('div', { class: 'receipt-line' }, el('span', { text: 'cash received' }), el('span', { text: money(r.cashCents, cur) })),

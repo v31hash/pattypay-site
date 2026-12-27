@@ -52,6 +52,12 @@ async function createCheckout(order) {
     if (d.qty - d.freeQty > 0) lineItems.push(item(d.name, pickupNote, d.qty - d.freeQty, d.priceCents));
     if (d.freeQty > 0) lineItems.push(item(`${d.name} (free with ${order.offer_name})`, pickupNote, d.freeQty, 0));
   }
+  // Split purchase: Stripe's page is for the card part only, one line.
+  if (order.split_cash_cents) {
+    const cash = (order.split_cash_cents / 100).toFixed(2);
+    lineItems.length = 0;
+    lineItems.push(item('Card part of your order', `The rest ($${cash}) was paid in cash. ${forYou}`, 1, order.amount_cents - order.split_cash_cents));
+  }
   const back = booth ? `${config.publicOrigin}/paid?o=${order.id}` : null;
   const session = await stripe.checkout.sessions.create(
     {
@@ -227,11 +233,12 @@ async function applyPaidSession(obj) {
   const order = await orderById(obj.metadata?.order_id || obj.client_reference_id);
   if (!order) return console.warn('paid session for unknown order', obj.id);
   if (order.status === 'paid' || order.status === 'refunded') return; // done already
-  if (obj.amount_total !== order.amount_cents || obj.currency !== config.currency) {
+  const expected = order.amount_cents - (order.split_cash_cents || 0);
+  if (obj.amount_total !== expected || obj.currency !== config.currency) {
     // Never trust a mismatch: leave it for the owner to check in Stripe.
     await query("INSERT INTO ledger (type, order_id, note) VALUES ('note', ?, ?)", [
       order.id,
-      `Amount mismatch: Stripe ${obj.amount_total} ${obj.currency}, expected ${order.amount_cents} ${config.currency}. Not applied.`,
+      `Amount mismatch: Stripe ${obj.amount_total} ${obj.currency}, expected ${expected} ${config.currency}. Not applied.`,
     ]);
     return;
   }

@@ -322,6 +322,39 @@ const ok = (r, label) => {
     const r7 = ok(await owner(`/api/admin/receipts/${t7.receipt}`), 'receipt');
     assert.ok(Math.abs(new Date(r7.paidAt) - new Date(p7.paidAt)) < 2000, 'paid at the payment time');
     assert.ok(Date.now() - new Date(r7.paidAt) > 2 * 3600 * 1000, 'not when it was linked');
+    // Split purchase: part cash, the card pays the rest
+    assert.equal((await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 2, giftQty: 0, splitCashCents: 999999 } })).status, 400, 'cash part must be less than the total');
+    const sp = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 2, giftQty: 0, splitCashCents: 500 } }), 'start split');
+    assert.equal(sp.splitCashCents, 500);
+    assert.equal(sp.cardCents, sp.amountCents - 500);
+    assert.equal((await tapPay(sp.amountCents, sp.receipt)).result, 'kept', 'the full amount is not the card part');
+    assert.equal((await tapPay(sp.cardCents, sp.receipt)).result, 'matched', 'the card part matches');
+    const spr = ok(await owner(`/api/admin/receipts/${sp.receipt}`), 'receipt');
+    assert.equal(spr.amountCents, sp.amountCents, 'total stays the whole sale');
+    assert.deepEqual([spr.split.cardCents, spr.split.cashCents], [sp.cardCents, 500]);
+    // Split with scan to pay: the QR is for the card part
+    const sq = ok(await cashier('/api/register/qr', { method: 'POST', body: { selfQty: 2, giftQty: 0, splitCashCents: 300 } }), 'split QR');
+    assert.equal(sq.cardCents, sq.amountCents - 300);
+    assert.equal(sq.splitCashCents, 300);
+    ok(await cashier(`/api/register/qr/${sq.id}/cancel`, { method: 'POST' }), 'cancel QR');
+    // A split missed at the booth: the rest marked as cash
+    const ms = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 3, giftQty: 0 } }), 'start tap');
+    ok(await cashier(`/api/register/tap/${ms.id}/cancel`, { method: 'POST' }), 'cancel tap');
+    assert.equal((await tapPay(ms.amountCents - 700, ms.receipt)).result, 'kept');
+    chk = ok(await owner('/api/admin/tap-payments'), 'tap payments');
+    const pms = chk.payments.find((p) => p.note === ms.receipt && p.amountCents === ms.amountCents - 700);
+    assert.equal(pms.sales[0].id, ms.id, 'the sale the note names comes first');
+    const extra = chk.payments.find((p) => p.note === sp.receipt);
+    ok(await owner(`/api/admin/tap-payments/${extra.id}/ignore`, { method: 'POST' }), 'set aside');
+    const cms = ok(await owner(`/api/admin/tap-payments/${pms.id}/link`, { method: 'POST', body: { orderId: ms.id, anyway: true, restCash: true, why: 'paid $7 cash' } }), 'rest in cash');
+    assert.equal(cms.splitCashCents, 700);
+    const msr = ok(await owner(`/api/admin/receipts/${ms.receipt}`), 'receipt');
+    assert.equal(msr.amountCents, ms.amountCents, 'total stays');
+    assert.equal(msr.tapDiff, null, 'not short');
+    assert.equal(msr.split.cashCents, 700);
+    assert.equal(msr.split.note, 'paid $7 cash');
+    assert.ok(msr.split.by);
+    assert.equal(msr.lines.reduce((s, l) => s + l.cents, 0), msr.amountCents);
     // The note without the R still matches
     const t6 = ok(await cashier('/api/register/tap', { method: 'POST', body: { selfQty: 1, giftQty: 0 } }), 'start tap');
     assert.equal((await tapPay(t6.amountCents, t6.receipt.replace('R-', ''))).result, 'matched', 'note without the R');

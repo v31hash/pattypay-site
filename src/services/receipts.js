@@ -138,7 +138,7 @@ async function list(search = '') {
     args.push(n ? Number(n[1]) : -1, `%${q.replace(/[%_\\]/g, '')}%`, q, q.toUpperCase());
   }
   const rows = await query(
-    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents, o.tap_diff_cents,
+    `SELECT o.id, o.receipt_no, o.channel, o.status, o.self_qty, o.gift_qty, o.price_cents, o.amount_cents, o.tap_diff_cents, o.split_cash_cents,
             COALESCE(o.paid_at, o.created_at) AS paid_at,
             ${FULL_NAME_SQL('u')} AS cashier, ${GIFT_SQL}
        FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
@@ -158,6 +158,7 @@ async function list(search = '') {
       what: summary(r, await stock.orderDrinks(r.id)),
       amountCents: r.amount_cents,
       tapDiffCents: r.tap_diff_cents || 0,
+      splitCashCents: r.split_cash_cents || 0,
       giftQty: r.gift_qty,
       gifts: giftCounts(r),
     });
@@ -224,6 +225,17 @@ async function detail(no, { refreshStripe } = {}) {
     cashier: o.cashier || null,
     lines: lines(o, drinks, 'the buyer'),
     amountCents: o.amount_cents,
+    // Split purchase: what the card paid and what was paid in cash, and who
+    // marked it, if it was confirmed by hand on "tap payments to check".
+    split: o.split_cash_cents
+      ? {
+          cashCents: o.split_cash_cents,
+          cardCents: o.amount_cents - o.split_cash_cents,
+          note: o.tap_match === 'split' ? o.tap_diff_note || null : null,
+          at: o.tap_match === 'split' ? o.tap_confirmed_at : null,
+          by: o.tap_match === 'split' ? (await query(`SELECT ${FULL_NAME_SQL('u')} AS n FROM users u WHERE u.id = ?`, [o.tap_confirmed_by]))[0]?.n || null : null,
+        }
+      : null,
     tapDiff: o.tap_diff_cents
       ? { cents: o.tap_diff_cents, note: o.tap_diff_note || null, at: o.tap_confirmed_at, by: (await query(`SELECT ${FULL_NAME_SQL('u')} AS n FROM users u WHERE u.id = ?`, [o.tap_confirmed_by]))[0]?.n || null }
       : null,

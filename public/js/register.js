@@ -9,7 +9,8 @@
   let state = null;
   const cashDrinks = new Map(); // drink id -> how many in this sale
   let started = false;
-  let payBy = 'cash'; // 'cash', 'card' (scan to pay) or 'tap' (tap to pay)
+  let payBy = 'cash'; // 'cash', 'card' (scan to pay), 'tap' (tap to pay) or 'split'
+  let splitBy = 'tap'; // split purchase: the card part by 'tap' or 'card' (scan to pay)
   let lastMode = 'qr'; // which card sale the paid / not paid screens are for
 
   // Patties for the customer + for the pool can't go past the patties left.
@@ -102,9 +103,49 @@
     $('#cashTotal').dataset.cents = String(total);
     const email = payBy === 'cash' ? $('#cashEmail').value.trim() : '';
     const empty = n < 1 && !drinks.length;
+    if (payBy === 'split') return updateSplit(total, empty);
+    $('#cashTotal').dataset.due = String(total);
     const c = renderChange(total, empty);
     $('#cashGo').disabled = empty || (email !== '' && !EMAIL_OK.test(email)) || (payBy === 'cash' && c.short);
     if (payBy === 'cash') $('#cashGo').textContent = c.change !== null && c.change > 0 ? `record cash sale · give ${money(c.change, state.currency)} back` : 'record cash sale';
+  }
+
+  /* ---------- SPLIT ---------- */
+  // Part cash, the rest by card. The cash part leaves at least a cent for
+  // the card; change works on the cash part.
+  const splitCash = () => {
+    const v = $('#splitCash').value.trim();
+    const n = Math.round(parseFloat(v.replace(/[^0-9.]/g, '')) * 100);
+    return v && Number.isFinite(n) ? n : 0;
+  };
+  function updateSplit(total, empty) {
+    const cash = splitCash();
+    const ok = !empty && cash > 0 && cash < total;
+    const card = ok ? total - cash : 0;
+    $('#splitCashShow').textContent = money(ok ? cash : 0, state.currency);
+    $('#splitCardShow').textContent = money(card, state.currency);
+    $('#splitCardBy').textContent = splitBy === 'tap' ? 'card (tap)' : 'card (scan QR)';
+    $('#cashTotal').dataset.due = String(ok ? cash : 0);
+    const c = renderChange(ok ? cash : 0, !ok);
+    $('#cashGo').disabled = !ok || c.short;
+    if (!ok) {
+      $('#cashGo').textContent = empty ? 'split · cash + card' : cash >= total ? `cash part must be less than ${money(total, state.currency)}` : 'type the cash part';
+      return;
+    }
+    const then = splitBy === 'tap' ? `tap ${money(card, state.currency)}` : `QR for ${money(card, state.currency)}`;
+    const back = c.change ? ` (give ${money(c.change, state.currency)} back)` : '';
+    $('#cashGo').textContent = `take ${money(cash, state.currency)} cash${back}, then ${then}`;
+  }
+  $('#splitCash').addEventListener('input', updateCash);
+  for (const b of document.querySelectorAll('[data-split]')) {
+    b.addEventListener('click', () => {
+      splitBy = b.dataset.split;
+      for (const x of document.querySelectorAll('[data-split]')) {
+        x.classList.toggle('sel', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      }
+      updateCash();
+    });
   }
   $('#cashEmail').addEventListener('input', updateCash);
 
@@ -136,7 +177,7 @@
   $('#cashIn').addEventListener('input', updateCash);
   for (const b of document.querySelectorAll('#cashQuick [data-cash]')) {
     b.addEventListener('click', () => {
-      const total = Number(($('#cashTotal').dataset.cents) || 0);
+      const total = Number(($('#cashTotal').dataset.due) || 0);
       $('#cashIn').value = b.dataset.cash === 'exact' ? (total / 100).toFixed(2) : (Number(b.dataset.cash) / 100).toFixed(2);
       updateCash();
     });
@@ -153,9 +194,11 @@
       b.setAttribute('aria-pressed', String(on));
     }
     $('#receiptEmail').classList.toggle('hidden', !(state && state.canEmail) || payBy !== 'cash');
-    $('#cashReceived').classList.toggle('hidden', payBy !== 'cash');
-    $('#cardNote').classList.toggle('hidden', payBy !== 'card');
-    $('#tapNote').classList.toggle('hidden', payBy !== 'tap');
+    $('#cashReceived').classList.toggle('hidden', payBy !== 'cash' && payBy !== 'split');
+    $('#cashInLabel').textContent = payBy === 'split' ? 'cash handed over' : 'cash received';
+    $('#splitBox').classList.toggle('hidden', payBy !== 'split');
+    $('#cardNote').classList.toggle('hidden', !(payBy === 'card' || (payBy === 'split' && splitBy === 'card')));
+    $('#tapNote').classList.toggle('hidden', !(payBy === 'tap' || (payBy === 'split' && splitBy === 'tap')));
     $('#cashGo').textContent = { card: 'show QR code', tap: 'start tap to pay' }[payBy] || 'record cash sale';
     updateCash();
   }
@@ -167,6 +210,7 @@
     cashDrinks.clear();
     $('#cashEmail').value = '';
     $('#cashIn').value = '';
+    $('#splitCash').value = '';
     if (state) renderDrinks(state);
     setPayBy('cash');
   }
@@ -352,6 +396,7 @@
   $('#cashGo').addEventListener('click', async () => {
     if (payBy === 'card') return startQr();
     if (payBy === 'tap') return startTap();
+    if (payBy === 'split') return splitBy === 'tap' ? startTap(splitCash()) : startQr(splitCash());
     const selfQty = cashSelf.value;
     const giftQty = cashGift.value;
     const drinks = chosen();
@@ -424,8 +469,9 @@
     qr.id = v.id;
     qr.endsAt = Date.now() + v.secondsLeft * 1000;
     $('#qrImg').src = `/api/register/qr/${encodeURIComponent(v.id)}/code.svg`;
-    $('#qrTotal').textContent = money(v.amountCents, state.currency);
+    $('#qrTotal').textContent = money(v.cardCents, state.currency);
     $('#qrWhat').textContent = saleWhat(v.selfQty, v.giftQty, v.drinks);
+    showSplitLine('#qrSplit', v);
     showPanel('qrPanel');
     stopQr();
     tick();
@@ -440,12 +486,23 @@
     stopQr();
     lastMode = 'qr';
     if (v.status === 'paid') showQrPaid(v);
-    else showGone();
+    else showGone(v);
     refresh().catch(() => {});
   }
 
-  function showGone() {
+  // Split purchase: the cash part already taken, on the waiting screens.
+  function showSplitLine(sel, v) {
+    $(sel).classList.toggle('hidden', !v.splitCashCents);
+    $(sel).textContent = v.splitCashCents ? `split: cash ✓ ${money(v.splitCashCents, state.currency)} · card ${money(v.cardCents, state.currency)} of ${money(v.amountCents, state.currency)}` : '';
+  }
+
+  let lastSplit = false;
+  function showGone(v) {
     $('#qgWhat').textContent = lastMode === 'tap' ? 'tap sale' : 'sale';
+    const back = v && v.splitCashCents;
+    lastSplit = Boolean(back);
+    $('#qgCashBack').classList.toggle('hidden', !back);
+    $('#qgCashBack').textContent = back ? `split: give back the ${money(v.splitCashCents, state.currency)} cash they paid.` : '';
     showPanel('qrGone');
   }
 
@@ -461,12 +518,12 @@
     }
   }
 
-  async function startQr() {
+  async function startQr(splitCashCents) {
     $('#cashGo').disabled = true;
     try {
       const v = await api('/api/register/qr', {
         method: 'POST',
-        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })) },
+        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })), splitCashCents: splitCashCents || null },
       });
       showQr(v);
     } catch (err) {
@@ -489,7 +546,7 @@
   function showQrPaid(v) {
     const hand = handOver(v.selfQty, v.drinks);
     const tap = lastMode === 'tap';
-    $('#qpTitle').textContent = `paid ✓ ${money(v.amountCents, state.currency)}`;
+    $('#qpTitle').textContent = `paid ✓ ${money(v.amountCents, state.currency)}${v.splitCashCents ? ` (card ${money(v.cardCents, state.currency)} + cash ${money(v.splitCashCents, state.currency)})` : ''}`;
     $('#qpNo').textContent = v.receipt;
     $('#qpVia').textContent = tap ? 'tap' : 'card';
     $('#qpHint').textContent = tap
@@ -537,7 +594,9 @@
     qr.id = null;
     tp.id = null;
     showPanel('saleForm');
-    if (lastMode === 'tap') {
+    // A split goes back to the sale with its cash part, to check first.
+    if (lastSplit) setPayBy('split');
+    else if (lastMode === 'tap') {
       setPayBy('tap');
       startTap();
     } else {
@@ -568,15 +627,17 @@
   }
 
   function showTap(v) {
-    const amount = money(v.amountCents, state.currency);
+    const amount = money(v.cardCents, state.currency);
     tp.id = v.id;
     tp.startedAt = Date.now() - v.ageSeconds * 1000;
     tp.quietUntil = 0;
     $('#tapNo').textContent = v.receipt;
     $('#tapTotal').textContent = amount;
     $('#tapWhat').textContent = saleWhat(v.selfQty, v.giftQty, v.drinks);
+    showSplitLine('#tapSplit', v);
+    tp.splitCash = v.splitCashCents;
     $('#tapNoteNo').textContent = v.receipt;
-    $('#tapStepAmount').textContent = amount;
+    $('#tapStepAmount').textContent = v.splitCashCents ? `${amount}, not the full ${money(v.amountCents, state.currency)}` : amount;
     $('#tapStepNo').textContent = v.receipt;
     $('#tapHow').textContent = `this flips to paid by itself once stripe reports a ${amount} payment with the note ${v.receipt}. no note, or a typo? it still matches if it's the only ${amount} tap sale waiting.`;
     showPanel('tapPanel');
@@ -600,7 +661,7 @@
     lastMode = 'tap';
     tp.id = null;
     if (v.status === 'paid') showQrPaid(v);
-    else showGone();
+    else showGone(v);
     refresh().catch(() => {});
   }
 
@@ -616,12 +677,12 @@
     }
   }
 
-  async function startTap() {
+  async function startTap(splitCashCents) {
     $('#cashGo').disabled = true;
     try {
       const v = await api('/api/register/tap', {
         method: 'POST',
-        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })) },
+        body: { selfQty: cashSelf.value, giftQty: cashGift.value, drinks: chosen().map((d) => ({ id: d.id, qty: d.qty })), splitCashCents: splitCashCents || null },
       });
       showTap(v);
     } catch (err) {
@@ -653,7 +714,8 @@
   }
 
   $('#tapCancel').addEventListener('click', async () => {
-    if (!confirm('Cancel this tap sale?\nOnly if the customer did not pay. Its receipt number is kept and shown as cancelled.')) return;
+    const back = tp.splitCash ? `\nGive back the ${money(tp.splitCash, state.currency)} cash they paid.` : '';
+    if (!confirm(`Cancel this tap sale?\nOnly if the customer did not pay. Its receipt number is kept and shown as cancelled.${back}`)) return;
     const v = await cancelTap();
     if (v) applyTap(v);
   });

@@ -386,6 +386,14 @@ const STEPS = [
       `ALTER TABLE tap_payments ADD COLUMN stripe_receipt_no VARCHAR(40) NULL`,
     ],
   },
+  {
+    name: '013_split',
+    sql: [
+      // Split purchase: the part paid in cash. The rest (amount_cents less
+      // this) is the card part, paid by tap or scan to pay.
+      `ALTER TABLE orders ADD COLUMN split_cash_cents INT NULL`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

@@ -95,10 +95,29 @@
             </div>
             <div class="stack hidden" id="payPick">
               <p class="small"><b class="display">how are they paying?</b></p>
-              <div class="pay-options three" role="group" aria-label="how are they paying?">
+              <div class="pay-options four" role="group" aria-label="how are they paying?">
                 <button type="button" class="pay-option sel" data-pay="cash" aria-pressed="true"><b>cash</b><span>they hand you cash</span></button>
                 <button type="button" class="pay-option" data-pay="card" aria-pressed="false"><b>scan QR</b><span>they pay on their own phone</span></button>
                 <button type="button" class="pay-option" data-pay="tap" aria-pressed="false"><b>tap to pay</b><span>they tap their card or phone on yours</span></button>
+                <button type="button" class="pay-option has-new" data-pay="split" aria-pressed="false"><b>split · cash + card</b><span>some cash, the rest by card</span><span class="tab-new" aria-label="new">new</span></button>
+              </div>
+            </div>
+            <!-- SPLIT: the cash part, and how the card pays the rest -->
+            <div class="stack split-box hidden" id="splitBox">
+              <div class="field">
+                <span class="small"><b class="display">card part by</b></span>
+                <div class="split-by" role="group" aria-label="card part by">
+                  <button type="button" class="btn small sel" data-split="tap" aria-pressed="true">tap to pay</button>
+                  <button type="button" class="btn small" data-split="card" aria-pressed="false">scan QR</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="splitCash">cash part</label>
+                <span class="money-input"><span aria-hidden="true">$</span><input id="splitCash" inputmode="decimal" placeholder="0.00" maxlength="8" autocomplete="off"></span>
+              </div>
+              <div class="split-parts">
+                <div class="split-part cash"><span class="small">cash</span><b id="splitCashShow">$0.00</b><span class="small muted">take it now</span></div>
+                <div class="split-part cardpart"><span class="small" id="splitCardBy">card (tap)</span><b id="splitCardShow">$0.00</b><span class="small muted">the rest</span></div>
               </div>
             </div>
             <div class="field receipt-email" id="receiptEmail">
@@ -111,7 +130,7 @@
             <div class="total"><span id="cashSummary">add a patty or a drink</span><b id="cashTotal">$0.00</b></div>
             <!-- CASH-RECEIVED: optional, shows the change to give back -->
             <div class="field cash-received" id="cashReceived">
-              <label for="cashIn">cash received <span class="muted">(optional)</span></label>
+              <label for="cashIn"><span id="cashInLabel">cash received</span> <span class="muted">(optional)</span></label>
               <div class="cash-row">
                 <span class="money-input"><span aria-hidden="true">$</span><input id="cashIn" inputmode="decimal" placeholder="0.00" maxlength="8" autocomplete="off"></span>
                 <div class="cash-quick" id="cashQuick">
@@ -135,6 +154,7 @@
               <div class="qr-info">
                 <b class="qr-total" id="qrTotal"></b>
                 <span class="small" id="qrWhat"></span>
+                <span class="split-line hidden" id="qrSplit"></span>
                 <span class="qr-wait"><i aria-hidden="true"></i> waiting for payment…</span>
                 <span class="qr-time"><b id="qrLeft">5:00</b> left to pay</span>
               </div>
@@ -153,6 +173,7 @@
               <div class="qr-info">
                 <b class="qr-total" id="tapTotal"></b>
                 <span class="small" id="tapWhat"></span>
+                <span class="split-line hidden" id="tapSplit"></span>
                 <span class="small muted">put this in the note</span>
                 <span class="tap-note" id="tapNoteNo"></span>
               </div>
@@ -190,6 +211,7 @@
             <div class="qr-result bad">
               <b class="qr-result-title">not paid · <span id="qgWhat">sale</span> cancelled</b>
               <p class="small">nothing was charged and nothing left stock.</p>
+              <p class="split-back hidden" id="qgCashBack"></p>
             </div>
             <div class="row">
               <button class="btn amber" id="qrAgain" type="button">start again with the same order</button>

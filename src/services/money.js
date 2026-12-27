@@ -253,11 +253,11 @@ async function summary(view, { quick = false } = {}) {
 
   const [orders, refunds, outRows, costLogs, drinkRows, ledgerRows, [pool], s, costs, events, stockCost, sw] = await Promise.all([
     query(
-      `SELECT id, channel, self_qty, gift_qty, price_cents, amount_cents, paid_at, fee_cents, stripe_payment_intent, discount_cents
+      `SELECT id, channel, self_qty, gift_qty, price_cents, amount_cents, split_cash_cents, paid_at, fee_cents, stripe_payment_intent, discount_cents
          FROM orders WHERE status IN ('paid', 'refunded') AND paid_at >= ? AND paid_at < ? ORDER BY paid_at`,
       [fromUtc, toUtc],
     ),
-    query(`SELECT channel, amount_cents, refunded_at FROM orders WHERE status = 'refunded' AND refunded_at >= ? AND refunded_at < ?`, [fromUtc, toUtc]),
+    query(`SELECT channel, amount_cents, split_cash_cents, refunded_at FROM orders WHERE status = 'refunded' AND refunded_at >= ? AND refunded_at < ?`, [fromUtc, toUtc]),
     // Stock that went out or was lost, in time order, for when break even came.
     query(
       `SELECT at, cost FROM stock_log
@@ -290,14 +290,15 @@ async function summary(view, { quick = false } = {}) {
   // Taken in, and how they paid.
   const byChannel = { cash: 0, booth: 0, tap: 0, online: 0 };
   let takenIn = 0;
-  for (const o of orders) {
-    takenIn += o.amount_cents;
-    byChannel[o.channel] = (byChannel[o.channel] || 0) + o.amount_cents;
-  }
-  for (const r of refunds) {
-    takenIn -= r.amount_cents;
-    byChannel[r.channel] = (byChannel[r.channel] || 0) - r.amount_cents;
-  }
+  // A split purchase counts its cash part as cash.
+  const addPaid = (o, sign) => {
+    const cash = o.split_cash_cents || 0;
+    takenIn += sign * o.amount_cents;
+    byChannel[o.channel] = (byChannel[o.channel] || 0) + sign * (o.amount_cents - cash);
+    if (cash) byChannel.cash += sign * cash;
+  };
+  for (const o of orders) addPaid(o, 1);
+  for (const r of refunds) addPaid(r, -1);
 
   // Card fees. Sales paid through Stripe have a payment id; a sale without
   // its fee yet is counted as waiting.

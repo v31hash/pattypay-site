@@ -46,17 +46,21 @@ function cardOf(pi) {
 
 const isTap = (pi) => (pi.payment_method_types || []).some((t) => TAP_TYPES.includes(t));
 
+// What the card pays: the whole sale, or what's left after the cash part
+// of a split purchase.
+const cardPart = (o) => o.amount_cents - (o.split_cash_cents || 0);
+
 // Finds the sale a tap payment belongs to, or null.
 async function findSale(pi, note) {
   const amount = pi.amount_received || pi.amount;
   const no = receiptIn(note);
   if (no) {
     const [o] = await query(`SELECT * FROM orders WHERE channel = 'tap' AND status = 'pending' AND receipt_no = ?`, [no]);
-    if (o && o.amount_cents === amount) return { order: o, how: 'note' };
+    if (o && cardPart(o) === amount) return { order: o, how: 'note' };
   }
   const paidAt = new Date((pi.created || Date.now() / 1000) * 1000);
   const rows = await query(
-    `SELECT * FROM orders WHERE channel = 'tap' AND status = 'pending' AND amount_cents = ?
+    `SELECT * FROM orders WHERE channel = 'tap' AND status = 'pending' AND amount_cents - COALESCE(split_cash_cents, 0) = ?
         AND created_at BETWEEN ? - INTERVAL ? MINUTE AND ? + INTERVAL 1 MINUTE`,
     [amount, paidAt, MATCH_MINUTES, paidAt],
   );
@@ -101,12 +105,12 @@ async function toCheck() {
   for (const p of open) {
     const no = receiptIn(p.note);
     const sales = await query(
-      `SELECT o.id, o.receipt_no, o.status, o.amount_cents, o.self_qty, o.gift_qty, o.created_at,
+      `SELECT o.id, o.receipt_no, o.status, o.amount_cents, o.split_cash_cents, o.self_qty, o.gift_qty, o.created_at,
               TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS cashier
          FROM orders o LEFT JOIN users u ON u.id = o.recorded_by
         WHERE o.channel = 'tap' AND o.status IN ('pending', 'expired')
           AND (o.receipt_no = ? OR o.created_at BETWEEN ? - INTERVAL 60 MINUTE AND ? + INTERVAL 5 MINUTE)
-        ORDER BY o.receipt_no = ? DESC, o.amount_cents = ? DESC, ABS(TIMESTAMPDIFF(SECOND, o.created_at, ?)) LIMIT 10`,
+        ORDER BY o.receipt_no = ? DESC, o.amount_cents - COALESCE(o.split_cash_cents, 0) = ? DESC, ABS(TIMESTAMPDIFF(SECOND, o.created_at, ?)) LIMIT 10`,
       [no || 0, p.paid_at, p.paid_at, no || 0, p.amount_cents, p.paid_at],
     );
     const list = [];
@@ -119,6 +123,8 @@ async function toCheck() {
         at: s.created_at,
         cashier: s.cashier || null,
         amountCents: s.amount_cents,
+        cardCents: cardPart(s),
+        splitCashCents: s.split_cash_cents || 0,
         what: receipts.summary(s, drinks),
         selfQty: s.self_qty,
         giftQty: s.gift_qty,
@@ -149,15 +155,24 @@ async function saveReceiptNo(paymentIntent, receiptNo) {
 // brought back as paid (its gifts go into the pool and its patties and
 // drinks come off stock). Different amounts need anyway: true ("confirm
 // anyway"): the sale's total becomes what Stripe took, and the difference
-// and the reason are kept for the receipt.
-async function link(paymentIntent, orderId, actorId, { anyway = false, why = '' } = {}) {
+// and the reason are kept for the receipt. restCash: the card paid less
+// because the rest was paid in cash (a split purchase): the total stays.
+async function link(paymentIntent, orderId, actorId, { anyway = false, why = '', restCash = false } = {}) {
   const [p] = await query(`SELECT * FROM tap_payments WHERE payment_intent = ? AND status = 'open'`, [paymentIntent]);
   if (!p) throw new HttpError(404, 'That payment has been checked already.');
   const [o] = await query(`SELECT * FROM orders WHERE id = ? AND channel = 'tap' AND status IN ('pending', 'expired')`, [orderId]);
   if (!o) throw new HttpError(409, 'That sale is already paid or isn\'t a tap sale.');
-  const diff = p.amount_cents - o.amount_cents;
+  const diff = p.amount_cents - cardPart(o);
   if (diff && !anyway) throw new HttpError(409, 'The amounts are different: use confirm anyway if this is the sale.');
-  if (diff) {
+  const split = diff < 0 && restCash;
+  if (split) {
+    const r = await query(
+      `UPDATE orders SET split_cash_cents = COALESCE(split_cash_cents, 0) + ?, tap_diff_note = ?, tap_confirmed_by = ?, tap_confirmed_at = NOW()
+        WHERE id = ? AND status IN ('pending', 'expired')`,
+      [-diff, String(why || '').trim().slice(0, 160) || null, actorId, o.id],
+    );
+    if (!r.affectedRows) throw new HttpError(409, 'That sale is already paid.');
+  } else if (diff) {
     const r = await query(
       `UPDATE orders SET amount_cents = ?, tap_diff_cents = ?, tap_diff_note = ?, tap_confirmed_by = ?, tap_confirmed_at = NOW()
         WHERE id = ? AND status IN ('pending', 'expired')`,
@@ -167,11 +182,16 @@ async function link(paymentIntent, orderId, actorId, { anyway = false, why = '' 
   }
   // Dated when the customer paid, not when it was linked.
   await markOrderPaid(o.id, { paymentIntent, actorId: o.recorded_by, paidAt: p.paid_at });
-  await query('UPDATE orders SET tap_match = ? WHERE id = ?', [diff ? 'confirmed' : 'manual', o.id]);
+  await query('UPDATE orders SET tap_match = ? WHERE id = ?', [split ? 'split' : diff ? 'confirmed' : 'manual', o.id]);
   await query(`UPDATE tap_payments SET status = 'linked', order_id = ?, decided_by = ?, decided_at = NOW() WHERE payment_intent = ?`, [o.id, actorId, paymentIntent]);
-  const note = diff ? `${paymentIntent} · confirmed anyway: card ${(p.amount_cents / 100).toFixed(2)}, sale ${(o.amount_cents / 100).toFixed(2)}` : paymentIntent;
+  const dollars = (c) => (c / 100).toFixed(2);
+  const note = split
+    ? `${paymentIntent} · split: card ${dollars(p.amount_cents)}, rest ${dollars(-diff)} in cash`
+    : diff
+      ? `${paymentIntent} · confirmed anyway: card ${dollars(p.amount_cents)}, sale ${dollars(cardPart(o))}`
+      : paymentIntent;
   await query("INSERT INTO ledger (type, order_id, actor_id, note) VALUES ('taplink', ?, ?, ?)", [o.id, actorId, note.slice(0, 250)]);
-  return { receiptNo: o.receipt_no, diffCents: diff };
+  return { receiptNo: o.receipt_no, diffCents: split ? 0 : diff, splitCashCents: split ? -diff : 0 };
 }
 
 async function ignore(paymentIntent, actorId) {
@@ -181,4 +201,4 @@ async function ignore(paymentIntent, actorId) {
 
 const openCount = async () => (await query(`SELECT COUNT(*) AS n FROM tap_payments WHERE status = 'open'`))[0].n;
 
-module.exports = { handlePayment, toCheck, saveReceiptNo, link, ignore, openCount, receiptIn, MATCH_MINUTES };
+module.exports = { handlePayment, toCheck, saveReceiptNo, link, ignore, openCount, receiptIn, cardPart, MATCH_MINUTES };
