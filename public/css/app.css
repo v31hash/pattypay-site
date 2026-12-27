@@ -3667,3 +3667,107 @@ body.chilli .powered .mark-white {
   align-self: center;
   margin: 0;
 }
+
+/* ------------------------------------------------------------
+   CASE-DEAL
+   The case price offer: each drink's case size and case price,
+   and the "+ case" buttons on the register and order page.
+   ------------------------------------------------------------ */
+.chip.has-new {
+  position: relative;
+}
+
+.case-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.case-table th {
+  padding: 4px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.case-table td {
+  padding: 6px 8px;
+  border-top: 1px solid rgba(35, 26, 20, 0.12);
+}
+
+.case-table tr.dim td {
+  color: var(--muted);
+}
+
+.case-in {
+  width: 80px;
+  min-height: 38px;
+  padding: 0 8px;
+  font: inherit;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+}
+
+.case-table .money-input .case-in {
+  width: 90px;
+}
+
+.case-saves {
+  font-weight: 700;
+  color: var(--leaf);
+}
+
+.case-saves.bad {
+  color: var(--chilli);
+}
+
+.case-btn {
+  padding: 4px 10px;
+  font: 700 0.8rem var(--body);
+  color: inherit;
+  background: transparent;
+  border: 2px solid currentColor;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.case-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ctrl-case {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.tile-wrap.case {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tile-wrap.case .case-btn {
+  align-self: flex-start;
+}
+
+.stepper .ctrl-case .case-btn {
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  font: 700 0.8rem var(--body);
+  white-space: nowrap;
+  border-radius: 99px;
+  box-shadow: none;
+}
+
+@media (max-width: 420px) {
+  .stepper.has-case .ctrl-case {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+  }
+}

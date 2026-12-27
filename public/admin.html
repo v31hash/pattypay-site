@@ -381,15 +381,31 @@
             <b class="panel-title" id="ofFormTitle">add an offer</b>
             <div class="settings-grid">
               <div class="field"><label for="ofName">name <span class="label-sub">shown to customers and on receipts</span></label><input id="ofName" maxlength="60" placeholder="e.g. Two patty deal"></div>
-              <div class="field"><label for="ofPatties">they buy <span class="label-sub">patties for themselves</span></label><input id="ofPatties" inputmode="numeric" maxlength="2" placeholder="2"></div>
+              <div class="field" id="ofPattiesField"><label for="ofPatties">they buy <span class="label-sub">patties for themselves</span></label><input id="ofPatties" inputmode="numeric" maxlength="2" placeholder="2"></div>
             </div>
             <fieldset class="how-often">
               <legend>they get</legend>
               <div class="chips" id="ofKind">
                 <button type="button" class="chip" data-kind="drinks" aria-pressed="false">free drinks</button>
                 <button type="button" class="chip" data-kind="price" aria-pressed="false">a patty price</button>
+                <button type="button" class="chip has-new" data-kind="case" aria-pressed="false">a case price<span class="tab-new" aria-label="new">new</span></button>
               </div>
             </fieldset>
+            <!-- CASE-DEAL: whole cases of one flavour, each drink with its own case size and price -->
+            <div class="stack hidden" id="ofCasePart">
+              <fieldset class="how-often">
+                <legend>which drinks, and their case <span class="label-sub">tick a drink, then its case size and the price of a whole case</span></legend>
+                <div class="table-wrap">
+                  <table class="case-table">
+                    <thead>
+                      <tr><th></th><th>drink</th><th>case of</th><th>case price</th><th>saves</th></tr>
+                    </thead>
+                    <tbody id="ofCases"></tbody>
+                  </table>
+                </div>
+              </fieldset>
+              <p class="small muted">one flavour per case: 24 Mango counts, 12 Mango + 12 Lemonade doesn't. the case size is saved on the drink, so the next offer starts with it.</p>
+            </div>
             <div class="stack" id="ofDrinksPart">
               <div class="field"><label for="ofFreeQty">how many free drinks</label><input id="ofFreeQty" inputmode="numeric" maxlength="2" placeholder="1"></div>
               <fieldset class="how-often">

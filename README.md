@@ -163,6 +163,7 @@ event; at the register, online, or both; on or off. Rules:
 - **One offer per sale**: if more than one fits, the one that saves the most.
 - A free drink is **optional**: the sale goes through without one.
 - Every offer that's on is listed by name on the order page and the register (v1.9.3).
+- **Case deals** (v1.11.0): a third kind of offer, "a case price". Tick drinks and give each its own case size and case price. A whole case of one flavour gets the case price; extras pay full price. The register and order page get a **+ case (N)** button on those drinks. Still one offer per sale.
 - **Split · cash + card** (v1.10.0): the cashier types the cash part, and the card pays the rest by tap or scan to pay. Only the card part goes to Stripe (enter just that in the Stripe app). A split missed at the booth can be fixed on **tap payments to check**: "the rest was paid in cash". Receipts show both parts, and money counts the cash part as cash.
 - The dashboard's activity list loads **50 more** at a time, and type buttons narrow it to sales, gifts & free patties, tap payments, or accounts & settings (v1.10.1).
 - The register shows **break even** under its header: the event on today (else today). The owner and the menu & stock privilege see the dollars and can tap through to the today tab; cashiers see the bar and the patties to go (v1.9.8).

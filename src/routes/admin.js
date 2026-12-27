@@ -188,7 +188,7 @@ router.get('/offers', menuOnly, async (req, res) => {
   res.json({
     offers: list,
     pattyCents: s.priceCents,
-    drinks: drinks.map((d) => ({ id: d.id, name: `${d.brand} ${d.flavour}`, priceCents: d.price_cents, onSale: Boolean(d.on_sale), stock: d.stock })),
+    drinks: drinks.map((d) => ({ id: d.id, name: `${d.brand} ${d.flavour}`, priceCents: d.price_cents, onSale: Boolean(d.on_sale), stock: d.stock, caseSize: d.case_size || null })),
     events,
   });
 });

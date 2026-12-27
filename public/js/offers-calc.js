@@ -9,7 +9,8 @@
 
   /* ---------- EVALUATE ---------- */
   // offers: the live offers for this checkout ({ id, name, kind, patties,
-  //   freeQty, priceCents, repeat, drinkIds }).
+  //   freeQty, priceCents, repeat, drinkIds }; a case deal has kind 'case'
+  //   and cases: [{ id, size, priceCents }], one per drink).
   // cart: { selfQty, drinks: [{ id, qty }] }. Patties for the pool never count.
   // menu: { pattyCents, drinks: [{ id, priceCents }] }.
   // Returns the one offer that saves the most (or none), what it saves,
@@ -20,6 +21,29 @@
     let best = null;
     const options = [];
     for (const o of offers || []) {
+      if (o.kind === 'case') {
+        // Whole cases of one flavour: each drink's own size and case price.
+        const qty = new Map((cart.drinks || []).map((d) => [d.id, Number(d.qty) || 0]));
+        const got = [];
+        for (const c of o.cases || []) {
+          const each = price.get(c.id);
+          const n = Math.floor((qty.get(c.id) || 0) / c.size);
+          const per = each === undefined ? 0 : c.size * each - c.priceCents;
+          if (n > 0 && per > 0) got.push({ id: c.id, n, per });
+        }
+        // Once per sale: the one case that saves the most.
+        const use = o.repeat ? got : got.sort((a, b) => b.per - a.per || a.id - b.id).slice(0, 1).map((g) => ({ ...g, n: 1 }));
+        const cases = {};
+        let saving = 0;
+        let times = 0;
+        for (const g of use) {
+          cases[g.id] = g.n;
+          saving += g.n * g.per;
+          times += g.n;
+        }
+        if (saving > 0) options.push({ offer: o, times, saving, free: {}, cases });
+        continue;
+      }
       if (!o.patties || self < o.patties) continue;
       const times = o.repeat ? Math.floor(self / o.patties) : 1;
       if (o.kind === 'price') {
@@ -64,6 +88,7 @@
       offer: best ? { id: best.offer.id, name: best.offer.name, kind: best.offer.kind, times: best.times, patties: best.offer.patties, priceCents: best.offer.priceCents || null } : null,
       savingCents: best ? best.saving : 0,
       free: best ? best.free : {},
+      cases: best && best.cases ? best.cases : {},
       hint,
     };
   }
@@ -75,6 +100,10 @@
     const who = forYou ? ' for you' : '';
     if (o.kind === 'price') {
       return `${o.patties} patties${who} for ${money(o.priceCents)}${o.repeat ? `, for every ${o.patties}` : ''}`;
+    }
+    if (o.kind === 'case') {
+      const low = Math.min(...(o.cases || []).map((c) => c.priceCents));
+      return `buy a whole case of one flavour${who} and save${Number.isFinite(low) ? `, from ${money(low)} a case` : ''}`;
     }
     const drinks = o.freeQty === 1 ? 'a free drink' : `${o.freeQty} free drinks`;
     return `buy ${o.patties}${who}, get ${drinks}${o.repeat ? `, for every ${o.patties}` : ''}`;

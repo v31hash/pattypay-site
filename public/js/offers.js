@@ -1,7 +1,8 @@
 /* -----------------------------------------------------------------------
   OFFER-SETTINGS
   The offers card on the settings tab: free drinks (the customer picks
-  from the ticked drinks) or a patty price (2 for $8.50). For the owner,
+  from the ticked drinks), a patty price (2 for $8.50) or a case price
+  (a whole case of one flavour, each drink with its own case). For the owner,
   the developer and anyone with the menu & stock privilege; the server
   checks again.
   ------------------------------------------------------------------------ */
@@ -15,6 +16,7 @@
   let repeat = false;
   let when = 'always';
   const ticked = new Set();
+  const caseRows = new Map(); // drink id -> { size, price } as typed, for a case deal
 
   /* ---------- HELPERS ---------- */
   const cents = (text) => {
@@ -93,11 +95,58 @@
     );
   }
 
+  /* ---------- CASE-DEAL ---------- */
+  // One row per drink: tick it, its case size, the price of a whole case.
+  function renderCases() {
+    $('#ofCases').replaceChildren(
+      ...data.drinks.map((d) => {
+        const row = caseRows.get(d.id) || { size: d.caseSize ? String(d.caseSize) : '', price: '' };
+        caseRows.set(d.id, row);
+        const box = el('input', { type: 'checkbox', 'aria-label': `case deal on ${d.name}` });
+        box.checked = ticked.has(d.id);
+        const size = el('input', { class: 'case-in', inputmode: 'numeric', maxlength: '3', placeholder: '24', value: row.size, 'aria-label': `${d.name} case size` });
+        const price = el('input', { class: 'case-in', inputmode: 'decimal', maxlength: '8', placeholder: '36.00', value: row.price, 'aria-label': `${d.name} case price` });
+        const saves = el('td', { class: 'case-saves' });
+        const tr = el(
+          'tr',
+          { class: box.checked ? '' : 'dim' },
+          el('td', {}, box),
+          el('td', {}, d.name, el('span', { class: 'muted', text: ` · ${money(d.priceCents)}${d.onSale ? '' : ' · not on sale'}` })),
+          el('td', {}, size),
+          el('td', {}, el('span', { class: 'money-input' }, el('span', { 'aria-hidden': 'true', text: '$' }), price)),
+          saves,
+        );
+        const refresh = () => {
+          row.size = size.value;
+          row.price = price.value;
+          const n = whole(size.value, 0);
+          const p = cents(price.value);
+          const full = n * d.priceCents;
+          saves.textContent = n > 1 && !Number.isNaN(p) ? (p < full ? money(full - p) : 'not a deal') : '';
+          saves.classList.toggle('bad', !Number.isNaN(p) && n > 1 && p >= full);
+          tr.classList.toggle('dim', !box.checked);
+          say();
+        };
+        box.addEventListener('change', () => {
+          if (box.checked) ticked.add(d.id);
+          else ticked.delete(d.id);
+          refresh();
+        });
+        size.addEventListener('input', refresh);
+        price.addEventListener('input', refresh);
+        refresh();
+        return tr;
+      }),
+    );
+  }
+
   function setKind(next) {
     kind = next;
     press('#ofKind', 'kind', kind);
     $('#ofDrinksPart').classList.toggle('hidden', kind !== 'drinks');
     $('#ofPricePart').classList.toggle('hidden', kind !== 'price');
+    $('#ofCasePart').classList.toggle('hidden', kind !== 'case');
+    $('#ofPattiesField').classList.toggle('hidden', kind === 'case');
     say();
   }
   function setRepeat(next) {
@@ -119,10 +168,19 @@
     const n = whole($('#ofPatties').value, 2);
     const okN = Number.isInteger(n) && n > 0;
     const N = okN ? n : 'N';
-    $('#ofEvery').textContent =
+    $('#ofEvery').textContent = kind === 'case' ? 'for every case' :
       kind === 'price' ? `for every ${N} patties (${okN ? `${2 * n} for ${money(2 * (cents($('#ofPrice').value) || 0))}` : '…'})` : `for every ${N} patties (buy ${okN ? 2 * n : '…'}, get ${2 * (whole($('#ofFreeQty').value, 1) || 1)})`;
     let get;
-    if (kind === 'price') {
+    if (kind === 'case') {
+      const parts = data.drinks
+        .filter((d) => ticked.has(d.id))
+        .map((d) => {
+          const r = caseRows.get(d.id) || {};
+          const p = cents(r.price || '');
+          return `${r.size || '…'} ${d.name} for ${Number.isNaN(p) ? '$…' : money(p)}`;
+        });
+      get = parts.length ? parts.join(', ') : '(tick some drinks)';
+    } else if (kind === 'price') {
       const p = cents($('#ofPrice').value);
       const normal = okN ? n * data.pattyCents : 0;
       $('#ofPriceNote').textContent = okN ? `instead of ${money(normal)} (${n} × ${money(data.pattyCents)})${!Number.isNaN(p) && p < normal ? ` · saves ${money(normal - p)}` : ''}` : '';
@@ -139,7 +197,10 @@
       whenText = e ? `during ${e.name} (${e.when})` : 'during an event';
     }
     const where = $('#ofRegister').checked && $('#ofOnline').checked ? 'at the register and online' : $('#ofRegister').checked ? 'at the register only' : $('#ofOnline').checked ? 'online only' : 'nowhere yet: tick one';
-    $('#ofSay').textContent = `buy ${okN ? plural(n, 'patty', 'patties') : 'N patties'} for themselves, ${get}. ${repeat ? `for every ${N} patties` : 'once per sale'}. ${whenText}, ${where}.`;
+    $('#ofSay').textContent =
+      kind === 'case'
+        ? `a whole case of one flavour: ${get}. ${repeat ? 'for every case' : 'one case per sale'}. ${whenText}, ${where}.`
+        : `buy ${okN ? plural(n, 'patty', 'patties') : 'N patties'} for themselves, ${get}. ${repeat ? `for every ${N} patties` : 'once per sale'}. ${whenText}, ${where}.`;
   }
 
   function open(o) {
@@ -156,7 +217,10 @@
     $('#ofOnline').checked = o ? o.online : true;
     ticked.clear();
     for (const id of (o && o.drinkIds) || []) ticked.add(id);
+    caseRows.clear();
+    for (const c of (o && o.cases) || []) caseRows.set(c.drinkId, { size: c.size ? String(c.size) : '', price: c.priceCents ? (c.priceCents / 100).toFixed(2) : '' });
     renderDrinks();
+    renderCases();
     setKind(o ? o.kind : 'drinks');
     setRepeat(o ? o.repeat : false);
     setWhen(o ? o.when : 'always');
@@ -206,6 +270,15 @@
     if (kind === 'drinks') {
       body.freeQty = whole($('#ofFreeQty').value, 1);
       body.drinkIds = [...ticked];
+    } else if (kind === 'case') {
+      body.cases = data.drinks
+        .filter((d) => ticked.has(d.id))
+        .map((d) => {
+          const r = caseRows.get(d.id) || {};
+          return { drinkId: d.id, size: whole(r.size || '', 0), priceCents: cents(r.price || '') };
+        });
+      const bad = body.cases.find((c) => !(c.size > 1) || Number.isNaN(c.priceCents));
+      if (bad) return toast(`enter the case size and case price for ${(data.drinks.find((d) => d.id === bad.drinkId) || {}).name}`, 'bad');
     } else {
       body.priceCents = cents($('#ofPrice').value);
       if (Number.isNaN(body.priceCents)) return toast('enter the price, like 8.50', 'bad');

@@ -49,7 +49,10 @@ async function createCheckout(order) {
   if (order.gift_qty > 0) lineItems.push(item('Gifted patty', 'Goes into the community pool for a stranger.', order.gift_qty));
   const pickupNote = booth ? forYou : 'Picked up at the booth with your code.';
   for (const d of await orderDrinks(order.id)) {
-    if (d.qty - d.freeQty > 0) lineItems.push(item(d.name, pickupNote, d.qty - d.freeQty, d.priceCents));
+    // A case deal: each whole case as its own line, at the case price.
+    if (d.caseQty > 0) lineItems.push(item(`${d.name}, case of ${d.caseSize} (${order.offer_name})`, pickupNote, d.caseQty, d.casePriceCents));
+    const loose = d.qty - d.freeQty - d.caseQty * (d.caseSize || 0);
+    if (loose > 0) lineItems.push(item(d.name, pickupNote, loose, d.priceCents));
     if (d.freeQty > 0) lineItems.push(item(`${d.name} (free with ${order.offer_name})`, pickupNote, d.freeQty, 0));
   }
   // Split purchase: Stripe's page is for the card part only, one line.

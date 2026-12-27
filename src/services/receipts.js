@@ -37,7 +37,8 @@ function lines(order, drinks, who = 'you') {
   if (order.gift_qty) out.push({ label: `${plural(order.gift_qty, 'patty', 'patties')} for the pool`, cents: order.gift_qty * order.price_cents });
   for (const d of drinks) out.push({ label: `${d.qty} ${d.name}${d.freeQty ? ` (${d.freeQty} free)` : ''}`, cents: d.qty * d.priceCents });
   // The offer, as its own line: what was given free stays on the receipt.
-  if (order.discount_cents) out.push({ label: `offer: ${order.offer_name}`, cents: -order.discount_cents, offer: true });
+  const cases = order.offer_kind === 'case' && order.offer_times ? ` (${plural(order.offer_times, 'case', 'cases')})` : '';
+  if (order.discount_cents) out.push({ label: `offer: ${order.offer_name}${cases}`, cents: -order.discount_cents, offer: true });
   // A tap payment confirmed with a different amount: the gap, so the
   // lines still add up to what was paid.
   if (order.tap_diff_cents) out.push({ label: `card paid ${order.tap_diff_cents < 0 ? 'less' : 'more'} than the sale`, cents: order.tap_diff_cents, diff: true });

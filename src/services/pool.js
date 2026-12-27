@@ -128,7 +128,12 @@ async function createOrder({ channel, selfQty, giftQty, priceCents, recordedBy, 
       ],
     );
     for (const d of drinks) {
-      await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents, free_qty) VALUES (?, ?, ?, ?, ?)', [id, d.id, d.qty, d.priceCents, deal.free[d.id] || 0]);
+      // A case deal: how many whole cases of this drink, at what case price.
+      const cases = (deal.cases && deal.cases[d.id]) || 0;
+      const c = cases && o && o.kind === 'case' ? (await offers.caseOf(o.id, d.id)) : null;
+      await q('INSERT INTO order_drinks (order_id, drink_id, qty, price_cents, free_qty, case_qty, case_size, case_price_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+        id, d.id, d.qty, d.priceCents, deal.free[d.id] || 0, c ? cases : 0, c ? c.size : null, c ? c.priceCents : null,
+      ]);
     }
     if (numberNow) {
       await lockPool(q); // receipt numbers are handed out under the pool lock

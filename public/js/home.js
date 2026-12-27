@@ -55,8 +55,9 @@
     const cur = state.currency;
     if (d.offer && !d.hint) {
       $('#offerTitle').textContent = `${d.offer.name} ✓`;
-      $('#offerText').textContent =
-        d.offer.kind === 'price'
+      $('#offerText').textContent = d.offer.kind === 'case'
+        ? `${pl(d.offer.times, 'whole case', 'whole cases')} at the case price: ${money(d.savingCents, cur)} off.`
+        : d.offer.kind === 'price'
           ? `${pl(d.offer.times * d.offer.patties, 'patty', 'patties')} at the offer price: ${money(d.savingCents, cur)} off.`
           : `your ${Object.keys(d.free).length > 1 || Object.values(d.free)[0] > 1 ? 'drinks are' : 'drink is'} free: ${money(d.savingCents, cur)} off.`;
     } else if (d.offer) {
@@ -90,7 +91,9 @@
   function renderDrinks(s) {
     $('#drinksBox').classList.toggle('hidden', !s.drinks.length);
     const free = freeDrinkIds();
-    const key = JSON.stringify([s.drinks.map((d) => [d.id, d.priceCents, d.soldOut, d.left]), [...free]]);
+    const cases = new Map();
+    for (const o of s.offers || []) if (o.kind === 'case') for (const c of o.cases || []) if (!cases.has(c.id)) cases.set(c.id, c.size);
+    const key = JSON.stringify([s.drinks.map((d) => [d.id, d.priceCents, d.soldOut, d.left]), [...free], [...cases]]);
     if (key === drinksKey) return;
     drinksKey = key;
     const list = [];
@@ -124,17 +127,23 @@
         el('output', { text: String(drinkQty.get(d.id) || 0) }),
         el('button', { type: 'button', 'aria-label': `one more ${d.brand} ${d.flavour}`, text: '+' }),
       );
-      const row = el('div', { class: 'stepper drink' }, label, ctrl);
-      const max = Math.min(s.maxDrinkQty, d.left || s.maxDrinkQty);
-      stepper(row, {
+      const size = cases.get(d.id);
+      const top = size ? size * 5 : s.maxDrinkQty;
+      const max = Math.min(top, d.left || top);
+      // A case deal: "+ case" adds a whole case of this flavour.
+      const caseBtn = size && max >= size ? el('button', { type: 'button', class: 'case-btn', text: `+ case (${size})` }) : null;
+      const row = el('div', { class: `stepper drink${caseBtn ? ' has-case' : ''}` }, label, caseBtn ? el('div', { class: 'ctrl-case' }, ctrl, caseBtn) : ctrl);
+      const st = stepper(row, {
         min: 0,
         max,
         value: Math.min(drinkQty.get(d.id) || 0, max),
         onChange: (n) => {
           drinkQty.set(d.id, n);
+          if (caseBtn) caseBtn.disabled = n + size > max;
           update();
         },
       });
+      if (caseBtn) caseBtn.addEventListener('click', () => st.set(st.value + size));
       list.push(row);
     }
     $('#drinkList').replaceChildren(...list);

@@ -146,7 +146,9 @@ async function priceDrinks(items, q = query) {
   for (const [id, qty] of want) {
     const d = byId.get(id);
     if (!d) throw new HttpError(409, "One of those drinks isn't on the menu any more. Refresh and try again.");
-    if (qty > MAX_DRINK_QTY) throw new HttpError(400, `At most ${MAX_DRINK_QTY} of one drink per order.`);
+    // More than 10 only by the case: up to 5 cases of a drink that has one.
+    const most = d.case_size ? Math.max(MAX_DRINK_QTY, d.case_size * 5) : MAX_DRINK_QTY;
+    if (qty > most) throw new HttpError(400, `At most ${most} of one drink per order.`);
     if (!d.on_sale) throw new HttpError(409, `${drinkName(d)} isn't on sale right now.`);
     if (d.stock < qty) throw new HttpError(409, d.stock <= 0 ? `${drinkName(d)} is sold out.` : `Only ${d.stock} ${drinkName(d)} left.`);
     out.push({ id, qty, priceCents: d.price_cents, name: drinkName(d) });
@@ -157,11 +159,20 @@ async function priceDrinks(items, q = query) {
 // What an order bought, for the thanks page and the register.
 async function orderDrinks(orderId, q = query) {
   const rows = await q(
-    `SELECT od.qty, od.price_cents, od.free_qty, d.brand, d.flavour FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
+    `SELECT od.qty, od.price_cents, od.free_qty, od.case_qty, od.case_size, od.case_price_cents, d.brand, d.flavour
+       FROM order_drinks od JOIN drinks d ON d.id = od.drink_id
       WHERE od.order_id = ? ORDER BY d.brand, d.flavour`,
     [orderId],
   );
-  return rows.map((r) => ({ name: drinkName(r), qty: r.qty, priceCents: r.price_cents, freeQty: r.free_qty || 0 }));
+  return rows.map((r) => ({
+    name: drinkName(r),
+    qty: r.qty,
+    priceCents: r.price_cents,
+    freeQty: r.free_qty || 0,
+    caseQty: r.case_qty || 0,
+    caseSize: r.case_size || null,
+    casePriceCents: r.case_price_cents || null,
+  }));
 }
 
 // Takes an order's drinks out of stock (inside the payment transaction).

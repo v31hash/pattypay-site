@@ -771,6 +771,20 @@ const ok = (r, label) => {
     const pub = ok(await anon('/api/state'), 'public state');
     assert.equal(pub.available, undefined, 'no pool count on public pages');
     assert.equal(typeof pub.poolWaiting, 'boolean');
+    // Case deal: a whole case of one flavour at the case price
+    const caseDrink = ok(await owner2(`${M}/drinks`, { method: 'POST', body: { brand: 'Salaam', flavour: 'Mango', priceCents: 200, stock: 20, warnAt: 1, paidCents: 1800 } }), 'add a drink by the case').id;
+    {
+      const dk = { id: caseDrink, priceCents: 200 };
+      assert.equal((await owner2('/api/admin/offers', { method: 'POST', body: { name: 'Bad case', kind: 'case', cases: [{ drinkId: dk.id, size: 6, priceCents: 6 * dk.priceCents }] } })).status, 400, 'a case at full price is not a deal');
+      const caseOffer = ok(await owner2('/api/admin/offers', { method: 'POST', body: { name: 'Case deal', kind: 'case', repeat: false, cases: [{ drinkId: dk.id, size: 6, priceCents: 6 * dk.priceCents - 150 }] } }), 'case offer').id;
+      const liveCase = ok(await anon('/api/state'), 'state').offers.find((o) => o.id === caseOffer);
+      assert.deepEqual(liveCase.cases, [{ id: dk.id, size: 6, priceCents: 6 * dk.priceCents - 150 }]);
+      const cs = await cash({ selfQty: 0, drinks: [{ id: dk.id, qty: 7 }] });
+      const csr = ok(await owner2(`/api/admin/receipts/${cs.receipt}`), 'receipt');
+      assert.equal(csr.amountCents, 7 * dk.priceCents - 150, 'one case at the case price, one loose');
+      assert.ok(csr.lines.some((l) => l.offer && /Case deal \(1 case\)/.test(l.label)));
+      ok(await owner2(`/api/admin/offers/${caseOffer}`, { method: 'DELETE' }), 'remove case offer');
+    }
     console.log('ok  offers: free drinks, patty price, best one, pool patties, on and off');
   }
 

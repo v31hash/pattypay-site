@@ -394,6 +394,18 @@ const STEPS = [
       `ALTER TABLE orders ADD COLUMN split_cash_cents INT NULL`,
     ],
   },
+  {
+    name: '014_case_offers',
+    sql: [
+      // Case deals: each drink's case size, each offer's case price per
+      // drink, and on a sale, how many whole cases got the case price.
+      `ALTER TABLE drinks ADD COLUMN case_size INT NULL`,
+      `ALTER TABLE offer_drinks ADD COLUMN case_price_cents INT NULL`,
+      `ALTER TABLE order_drinks ADD COLUMN case_qty INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE order_drinks ADD COLUMN case_size INT NULL`,
+      `ALTER TABLE order_drinks ADD COLUMN case_price_cents INT NULL`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

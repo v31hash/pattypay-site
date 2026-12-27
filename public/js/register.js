@@ -77,9 +77,11 @@
         return `${n} ${x ? drinkName(x) : 'drink'}`;
       });
       $('#offerText').textContent =
-        d.offer.kind === 'price'
-          ? `${plural(d.offer.times * d.offer.patties, 'patty', 'patties')} at the offer price · −${money(d.savingCents, state.currency)} on this sale.`
-          : `${free.join(' + ')} free · −${money(d.savingCents, state.currency)}. hand it over with the patties.`;
+        d.offer.kind === 'case'
+          ? `${plural(d.offer.times, 'whole case', 'whole cases')} at the case price · −${money(d.savingCents, state.currency)} on this sale.`
+          : d.offer.kind === 'price'
+            ? `${plural(d.offer.times * d.offer.patties, 'patty', 'patties')} at the offer price · −${money(d.savingCents, state.currency)} on this sale.`
+            : `${free.join(' + ')} free · −${money(d.savingCents, state.currency)}. hand it over with the patties.`;
     } else if (d.offer && d.hint) {
       $('#offerTitle').textContent = `${d.offer.name} is on (−${money(d.savingCents, state.currency)}). a free drink saves more`;
       $('#offerText').textContent = `${d.hint.name}: the drinks tagged "free" are in the offer. if they pick one, it takes over. they don't have to take one.`;
@@ -217,8 +219,16 @@
 
   /* ---------- DRINKS ---------- */
   // One button per drink: tap to add one, tap the red number to take one off.
+  // Drinks a case deal covers, and their case size.
+  function caseSizes(s) {
+    const out = new Map();
+    for (const o of (s && s.offers) || []) if (o.kind === 'case') for (const c of o.cases || []) if (!out.has(c.id)) out.set(c.id, c.size);
+    return out;
+  }
+
   function renderDrinks(s) {
     $('#drinkArea').classList.toggle('hidden', !s.drinks.length);
+    const cases = caseSizes(s);
     for (const id of [...cashDrinks.keys()]) {
       const d = s.drinks.find((x) => x.id === id);
       if (!d || d.soldOut) cashDrinks.delete(id);
@@ -236,7 +246,7 @@
             disabled: d.soldOut,
             'aria-label': `add one ${drinkName(d)}`,
             onclick: () => {
-              if (n >= Math.min(10, d.stock)) return toast(`only ${d.stock} ${drinkName(d)} in stock.`, 'bad');
+              if (n >= Math.min(cases.has(d.id) ? cases.get(d.id) * 5 : 10, d.stock)) return toast(n >= d.stock ? `only ${d.stock} ${drinkName(d)} in stock.` : 'that\'s the most for one sale.', 'bad');
               cashDrinks.set(d.id, n + 1);
               renderDrinks(state);
               updateCash();
@@ -252,7 +262,23 @@
             el('span', { class: 'left', text: d.soldOut ? 'sold out' : `${d.stock} left` }),
           ),
         );
-        if (!n) return tile;
+        // A case deal: add a whole case in one tap.
+        const size = cases.get(d.id);
+        const caseBtn = size && !d.soldOut
+          ? el('button', {
+              type: 'button',
+              class: 'case-btn',
+              text: `+ case (${size})`,
+              disabled: n + size > Math.min(size * 5, d.stock),
+              title: n + size > d.stock ? `only ${d.stock} in stock` : '',
+              onclick: () => {
+                cashDrinks.set(d.id, n + size);
+                renderDrinks(state);
+                updateCash();
+              },
+            })
+          : null;
+        if (!n) return caseBtn ? el('span', { class: 'tile-wrap case' }, tile, caseBtn) : tile;
         const minus = el('button', {
           type: 'button',
           class: 'badge',
@@ -264,7 +290,7 @@
             updateCash();
           },
         });
-        return el('span', { class: 'tile-wrap' }, tile, minus);
+        return el('span', { class: `tile-wrap${caseBtn ? ' case' : ''}` }, tile, minus, caseBtn);
       }),
     );
   }
