@@ -72,14 +72,17 @@
     for (const x of options) {
       if (x.saving > 0 && (!best || x.saving > best.saving || (x.saving === best.saving && x.offer.id < best.offer.id))) best = x;
     }
-    // A free drink still to pick, when it would save more than what applies now.
+    // A free drink still to pick, when it would save more than what applies
+    // now. pickable: the drinks of every such offer, for the "free" tags.
     let hint = null;
+    const pickable = new Set();
     for (const x of options) {
       if (x.offer.kind !== 'drinks') continue;
       const left = x.units - (best === x ? x.used : 0);
       if (left <= 0) continue;
       const could = x.potential;
       if (best && best !== x && could <= best.saving) continue;
+      for (const id of x.offer.drinkIds || []) pickable.add(id);
       if (!hint || could > hint.potentialCents) {
         hint = { offerId: x.offer.id, name: x.offer.name, left, drinkIds: x.offer.drinkIds || [], potentialCents: could, takesOver: Boolean(best && best !== x) };
       }
@@ -90,6 +93,7 @@
       free: best ? best.free : {},
       cases: best && best.cases ? best.cases : {},
       hint,
+      pickable: [...pickable],
     };
   }
 

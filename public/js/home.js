@@ -34,9 +34,9 @@
   }
   function freeDrinkIds() {
     // Still free to pick, or already free in this sale.
+    // Every offer with a free drink still to pick, not only the one named.
     const d = deal();
-    if (d.hint) return new Set(d.hint.drinkIds);
-    return new Set(Object.keys(d.free).map(Number));
+    return new Set([...(d.pickable || []), ...Object.keys(d.free).map(Number)]);
   }
   const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // Every offer that's on, by name.

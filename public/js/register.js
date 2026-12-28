@@ -59,9 +59,9 @@
   // Drinks a free drink offer covers, once the customer has enough patties.
   function freeDrinkIds() {
     // Still free to pick, or already free in this sale.
+    // Every offer with a free drink still to pick, not only the one named.
     const d = deal();
-    if (d.hint) return new Set(d.hint.drinkIds);
-    return new Set(Object.keys(d.free).map(Number));
+    return new Set([...(d.pickable || []), ...Object.keys(d.free).map(Number)]);
   }
 
   function renderOffer(d) {
