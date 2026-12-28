@@ -783,6 +783,10 @@ const ok = (r, label) => {
       const csr = ok(await owner2(`/api/admin/receipts/${cs.receipt}`), 'receipt');
       assert.equal(csr.amountCents, 7 * dk.priceCents - 150, 'one case at the case price, one loose');
       assert.ok(csr.lines.some((l) => l.offer && /Case deal \(1 case\)/.test(l.label)));
+      // The "new" tag: off unless ticked, and shown in today's offers
+      assert.equal(liveCase.showNew, false);
+      ok(await owner2(`/api/admin/offers/${caseOffer}`, { method: 'PATCH', body: { name: 'Case deal', kind: 'case', showNew: true, cases: [{ drinkId: dk.id, size: 6, priceCents: 6 * dk.priceCents - 150 }] } }), 'new tag');
+      assert.equal(ok(await anon('/api/state'), 'state').offers.find((o) => o.id === caseOffer).showNew, true);
       ok(await owner2(`/api/admin/offers/${caseOffer}`, { method: 'DELETE' }), 'remove case offer');
     }
     console.log('ok  offers: free drinks, patty price, best one, pool patties, on and off');

@@ -406,6 +406,13 @@ const STEPS = [
       `ALTER TABLE order_drinks ADD COLUMN case_price_cents INT NULL`,
     ],
   },
+  {
+    name: '015_offer_new_tag',
+    sql: [
+      // Show a green "new" tag next to the offer in today's offers.
+      `ALTER TABLE offers ADD COLUMN show_new TINYINT NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 async function migrate(log = console.log) {

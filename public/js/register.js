@@ -301,7 +301,7 @@
     const list = s.offers || [];
     $('#regOffers').classList.toggle('hidden', !list.length);
     $('#regOffersList').replaceChildren(
-      ...list.map((o) => el('li', {}, el('b', { text: o.name }), `: ${PPOffers.describe(o, (c) => money(c, s.currency), false)}`)),
+      ...list.map((o) => el('li', {}, el('b', { text: o.name }), o.showNew ? el('span', { class: 'offer-new', text: 'new' }) : '', `: ${PPOffers.describe(o, (c) => money(c, s.currency), false)}`)),
     );
   }
 

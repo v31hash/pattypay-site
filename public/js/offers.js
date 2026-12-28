@@ -63,7 +63,7 @@
       return el(
         'tr',
         { class: o.active ? '' : 'dim' },
-        el('td', {}, el('b', { text: o.name }), o.onNow ? el('span', { class: 'tag leaf', text: 'on now' }) : ''),
+        el('td', {}, el('b', { text: o.name }), o.onNow ? el('span', { class: 'tag leaf', text: 'on now' }) : '', o.showNew ? el('span', { class: 'offer-new', text: 'new tag' }) : ''),
         el('td', { text: o.buyText }),
         el('td', { text: o.getText }),
         el('td', { text: o.whenText }),
@@ -215,6 +215,7 @@
     if (o && o.eventId) $('#ofEvent').value = String(o.eventId);
     $('#ofRegister').checked = o ? o.atRegister : true;
     $('#ofOnline').checked = o ? o.online : true;
+    $('#ofNew').checked = Boolean(o && o.showNew);
     ticked.clear();
     for (const id of (o && o.drinkIds) || []) ticked.add(id);
     caseRows.clear();
@@ -266,6 +267,7 @@
       when,
       atRegister: $('#ofRegister').checked,
       online: $('#ofOnline').checked,
+      showNew: $('#ofNew').checked,
     };
     if (kind === 'drinks') {
       body.freeQty = whole($('#ofFreeQty').value, 1);

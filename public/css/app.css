@@ -3771,3 +3771,18 @@ body.chilli .powered .mark-white {
     gap: 6px;
   }
 }
+
+/* ------------------------------------------------------------
+   OFFER-NEW-TAG
+   The green "new" tag next to an offer's name in today's offers.
+   ------------------------------------------------------------ */
+.offer-new {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font: 700 0.7rem/1.4 var(--body);
+  color: #ffffff;
+  vertical-align: 2px;
+  background: #2fa36b;
+  border-radius: 99px;
+}

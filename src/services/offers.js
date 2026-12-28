@@ -87,6 +87,7 @@ function describe(o, today) {
     atRegister: Boolean(o.at_register),
     online: Boolean(o.online),
     active: Boolean(o.active),
+    showNew: Boolean(o.show_new),
     drinkIds: o.drinks.map((d) => d.drink_id),
     cases: o.kind === 'case' ? o.drinks.map((d) => ({ drinkId: d.drink_id, size: d.case_size, priceCents: d.case_price_cents })) : [],
     buyText: o.kind === 'case' ? 'a whole case of one flavour' : `${plural(o.patties, 'patty', 'patties')} for themselves`,
@@ -116,6 +117,7 @@ async function live(where) {
       freeQty: o.free_qty,
       priceCents: o.price_cents,
       repeat: Boolean(o.repeat_each),
+      showNew: Boolean(o.show_new),
       drinkIds: o.drinks.filter((d) => d.on_sale).map((d) => d.drink_id),
       cases:
         o.kind === 'case'
@@ -165,6 +167,7 @@ async function clean(body) {
     atRegister: body.atRegister === false ? 0 : 1,
     online: body.online === false ? 0 : 1,
     active: body.active === false ? 0 : 1,
+    showNew: body.showNew === true ? 1 : 0,
     drinkIds: [],
     cases: [],
   };
@@ -214,20 +217,20 @@ async function clean(body) {
 
 async function save(id, body, actor) {
   const o = await clean(body || {});
-  const vals = [o.name, o.kind, o.patties, o.freeQty, o.priceCents, o.repeat, o.when, o.fromDay, o.toDay, o.eventId, o.atRegister, o.online, o.active];
+  const vals = [o.name, o.kind, o.patties, o.freeQty, o.priceCents, o.repeat, o.when, o.fromDay, o.toDay, o.eventId, o.atRegister, o.online, o.active, o.showNew];
   await tx(async (q) => {
     if (id) {
       const r = await q(
         `UPDATE offers SET name = ?, kind = ?, patties = ?, free_qty = ?, price_cents = ?, repeat_each = ?, when_kind = ?,
-                from_day = ?, to_day = ?, event_id = ?, at_register = ?, online = ?, active = ? WHERE id = ?`,
+                from_day = ?, to_day = ?, event_id = ?, at_register = ?, online = ?, active = ?, show_new = ? WHERE id = ?`,
         [...vals, id],
       );
       if (!r.affectedRows) throw new HttpError(404, 'No such offer.');
       await q('DELETE FROM offer_drinks WHERE offer_id = ?', [id]);
     } else {
       const r = await q(
-        `INSERT INTO offers (name, kind, patties, free_qty, price_cents, repeat_each, when_kind, from_day, to_day, event_id, at_register, online, active, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO offers (name, kind, patties, free_qty, price_cents, repeat_each, when_kind, from_day, to_day, event_id, at_register, online, active, show_new, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [...vals, actor.id],
       );
       id = r.insertId;

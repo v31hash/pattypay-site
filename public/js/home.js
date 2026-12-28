@@ -44,7 +44,7 @@
     const list = s.offers || [];
     $('#offersBanner').classList.toggle('hidden', !list.length);
     $('#offersList').replaceChildren(
-      ...list.map((o) => el('li', {}, el('b', { text: o.name }), `: ${PPOffers.describe(o, (c) => money(c, s.currency), true)}`)),
+      ...list.map((o) => el('li', {}, el('b', { text: o.name }), o.showNew ? el('span', { class: 'offer-new', text: 'new' }) : '', `: ${PPOffers.describe(o, (c) => money(c, s.currency), true)}`)),
     );
   }
   function renderOffer(d) {
